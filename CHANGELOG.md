@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.6.1 — 2026-12-19
+
+### Full Android/iOS PWA Installability Icons
+- Generated crisp raster PNG icons (`public/icon-192.png`, `public/icon-512.png`, `public/apple-touch-icon.png`) and registered separate `any` / `maskable` icon entries + `"id": "/"` in `public/manifest.json` so Android Chrome and iOS Safari recognize QuoteDesk as a full installable app over HTTPS.
+- Updated `public/index.html` and bumped service worker cache to `quotedesk-shell-v18` including the PNG icons.
+
 ## 2.6.0 — 2026-12-19
 
 ### Fixed Mobile Dock Pinning, Thumb Geometry & Left-of-Home Page Order

@@ -478,30 +478,38 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: non
   left: 3px;
   width: calc(50% - 3px);
   border-radius: var(--r-pill);
-  background: var(--metal-pill-bg);
-  box-shadow: var(--metal-pill-ring);
-  transform: translateX(0%);
-  transition: transform 380ms cubic-bezier(0.22, 1, 0.36, 1), background 320ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 320ms cubic-bezier(0.22, 1, 0.36, 1);
+  background: transparent;
+  transform: translate3d(0, 0, 0);
+  transition: transform 360ms cubic-bezier(0.22, 1, 0.36, 1);
   z-index: 0;
   pointer-events: none;
-  overflow: hidden;
   will-change: transform;
 }
+/* Separate GPU opacity layers eliminate the Chromium blue gradient/mask flash glitch! */
+.ws-pill-thumb::before,
 .ws-pill-thumb::after {
   content: '';
   position: absolute;
   inset: 0;
-  border-radius: inherit;
-  border: 1px solid transparent;
-  background: var(--metal-foil) border-box;
-  -webkit-mask: linear-gradient(#fff 0 0) padding-box, linear-gradient(#fff 0 0);
-  -webkit-mask-composite: xor;
-  mask-composite: exclude;
-  opacity: 0.85;
+  border-radius: var(--r-pill);
+  transition: opacity 280ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: opacity;
+}
+.ws-pill-thumb::before {
+  background: linear-gradient(135deg, #0b1c4d 0%, #173c9c 55%, #234db8 100%);
+  box-shadow: 0 0 0 1px #c3cedd, 0 5px 16px rgba(11, 28, 77, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+  opacity: 1;
+}
+.ws-pill-thumb::after {
+  background: linear-gradient(135deg, #072117 0%, #0e3d2b 58%, #15513a 100%);
+  box-shadow: 0 0 0 1.25px #d4af43, 0 5px 16px rgba(7, 33, 23, 0.28), inset 0 1px 0 rgba(252, 241, 199, 0.24);
+  opacity: 0;
 }
 .ws-pill-track[data-active="green-gallery"] .ws-pill-thumb {
-  transform: translateX(100%);
+  transform: translate3d(100%, 0, 0);
 }
+.ws-pill-track[data-active="green-gallery"] .ws-pill-thumb::before { opacity: 0; }
+.ws-pill-track[data-active="green-gallery"] .ws-pill-thumb::after { opacity: 1; }
 .ws-pill-btn {
   position: relative;
   z-index: 1;
@@ -1418,6 +1426,18 @@ table.data-table tbody tr.clickable:hover { background: var(--surface-2); }
 .param-toggles { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
 .preview-sticky { position: sticky; top: 132px; }
 .live-preview-box { border: 1px dashed var(--line-strong); border-radius: var(--r-md); padding: 15px; background: var(--surface-2); display: flex; flex-direction: column; gap: 12px; }
+
+/* Bank Account Cards in Settings */
+.bank-list { display: flex; flex-direction: column; gap: 10px; }
+.bank-card {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  padding: 13px 15px; border: 1px solid var(--line); border-radius: var(--r-md);
+  background: var(--surface-2); transition: border-color var(--t-fast);
+}
+.bank-card.is-default { border-color: var(--metal-border); background: var(--surface); }
+.bank-card-main { min-width: 0; flex: 1; }
+.bank-card-title { font-size: 13.5px; font-weight: 600; color: var(--ink); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.bank-card-meta { font-size: 12px; color: var(--muted); margin-top: 3px; font-variant-numeric: tabular-nums; }
 
 .settings-stack { display: flex; flex-direction: column; gap: 15px; max-width: 960px; }
 .prefix-preview { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--muted); margin-top: 3px; }

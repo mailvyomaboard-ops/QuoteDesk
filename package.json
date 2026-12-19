@@ -1,6 +1,6 @@
 {
   "name": "quotedesk",
-  "version": "2.3.0",
+  "version": "2.4.0",
   "private": true,
   "description": "Mobile-first quotation manager for Alliance and Green Gallery",
   "scripts": {

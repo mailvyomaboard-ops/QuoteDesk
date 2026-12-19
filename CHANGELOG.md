@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.4.0 — 2026-12-19
+
+### Multiple Bank Accounts, Sliding Pill Fix, Payment Terms & CSV Minimums
+- **Multiple Bank Accounts (per company)**: Add, edit, delete, and set a default bank account for Alliance and Green Gallery independently in **Settings → Bank Accounts & Quotation Defaults**. Legacy single-account fields auto-migrate seamlessly into `banks[]` and stay synced with the default account. Added a saved bank account picker dropdown inside the Quotation Editor's Bank Payment Details accordion.
+- **Fixed Sliding Pill Blue Cover Glitch**: Replaced Chromium's buggy `transition: background` + `mask-composite` layer on `.ws-pill-thumb` with two stacked GPU `opacity` layers (`::before` Alliance royal blue/silver, `::after` Green Gallery emerald/gold) crossfading alongside `translate3d(...)` for zero flash or artifacts.
+- **Payment Terms**: Added **25%** (`25% advance, 75% balance on completion`) and **75%** (`75% advance, 25% balance on completion`).
+- **CSV Import Minimum Columns**: Updated parser, helper text, and sample CSV to accept **`product name, description, gst (optional — defaults to 0%), default rate`** as minimum columns (plus optional `unit`, `code`, `hsn`, and flexible header aliases including `discription`).
+- Bumped PWA service worker cache to `quotedesk-shell-v15`.
+
 ## 2.3.0 — 2026-12-19
 
 ### Simplified UX, CSV Item Import, Mobile Dock & Touch Gestures

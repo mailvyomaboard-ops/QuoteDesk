@@ -130,7 +130,7 @@
     'Uttar Pradesh', 'Uttarakhand', 'West Bengal'
   ];
 
-  const PAYMENT_TERMS = [0, 10, 20, 30, 50, 80, 100].map((p) => ({
+  const PAYMENT_TERMS = [0, 10, 20, 25, 30, 50, 75, 80, 100].map((p) => ({
     value: `${p}% advance, ${100 - p}% balance on completion`,
     title: `${p}% advance, ${100 - p}% balance on completion`
   }));
@@ -311,6 +311,7 @@
       for (const co of COMPANIES) {
         d.companies[co] = { ...base.companies[co], ...(d.companies[co] || {}) };
         d.companies[co].params = cleanParams(d.companies[co].params || d.params);
+        ensureCompanyBanks(d.companies[co]);
       }
       return d;
     } catch {
@@ -346,6 +347,42 @@
   }
   function companyDataFor(co) {
     return db.companies[co] || companyData();
+  }
+  function ensureCompanyBanks(coObj) {
+    if (!coObj) return [];
+    if (!Array.isArray(coObj.banks)) {
+      coObj.banks = [];
+      if (coObj.bank || coObj.holder || coObj.account || coObj.ifsc) {
+        coObj.banks.push({
+          id: uid(),
+          label: coObj.bank || 'Primary account',
+          bank: coObj.bank || '',
+          holder: coObj.holder || '',
+          account: coObj.account || '',
+          ifsc: coObj.ifsc || '',
+          isDefault: true
+        });
+      }
+    }
+    if (coObj.banks.length && !coObj.banks.some((b) => b.isDefault)) {
+      coObj.banks[0].isDefault = true;
+    }
+    return coObj.banks;
+  }
+  function syncLegacyBankFields(coObj) {
+    const banks = ensureCompanyBanks(coObj);
+    const def = banks.find((b) => b.isDefault) || banks[0];
+    coObj.bank = def?.bank || '';
+    coObj.holder = def?.holder || '';
+    coObj.account = def?.account || '';
+    coObj.ifsc = def?.ifsc || '';
+  }
+  function companyBanks(coObj = companyData()) {
+    return ensureCompanyBanks(coObj);
+  }
+  function defaultBankFor(coObj = companyData()) {
+    const banks = ensureCompanyBanks(coObj);
+    return banks.find((b) => b.isDefault) || banks[0] || { bank: coObj.bank || '', holder: coObj.holder || '', account: coObj.account || '', ifsc: coObj.ifsc || '' };
   }
   function companyParams() {
     const c = companyData();
@@ -1994,13 +2031,36 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
 
       <section class="card">
         <div class="card-head">
-          <div class="acc-title">${ic('bank')}<div><h3>Default Bank Payment Details & Terms</h3><div class="card-head-sub">Prefilled on new quotations (can be overridden per quote)</div></div></div>
+          <div class="acc-title">${ic('bank')}<div><h3>Bank Accounts & Quotation Defaults</h3><div class="card-head-sub">Save multiple bank accounts for ${esc(c.name)} and choose one per quotation</div></div></div>
+          <button type="button" class="btn btn-sm btn-soft" id="addBankBtn">${ic('plus', 'ic-sm')}<span>Add account</span></button>
         </div>
-        <div class="form-grid three">
-          <div class="field"><label>Bank name</label><input id="coBank" value="${esc(c.bank || '')}" placeholder="HDFC Bank"></div>
-          <div class="field"><label>Account holder</label><input id="coHolder" value="${esc(c.holder || '')}" placeholder="Account holder name"></div>
-          <div class="field"><label>Account number</label><input id="coAccount" value="${esc(c.account || '')}" placeholder="000000000000"></div>
-          <div class="field"><label>IFSC / Branch code</label><input id="coIfsc" value="${esc(c.ifsc || '')}" placeholder="HDFC0001234"></div>
+        <div id="bankListBox">
+          ${(() => {
+            const banks = companyBanks(c);
+            if (!banks.length) {
+              return `<div class="callout" style="margin-bottom:14px">${ic('info', 'ic-sm')}<span>No bank accounts saved yet. Click <strong>Add account</strong> to add your first account.</span></div>`;
+            }
+            return `<div class="bank-list" style="margin-bottom:16px">${banks
+              .map(
+                (b) => `<div class="bank-card ${b.isDefault ? 'is-default' : ''}">
+                  <div class="bank-card-main">
+                    <div class="bank-card-title">
+                      <span>${esc(b.label || b.bank || 'Bank account')}</span>
+                      ${b.isDefault ? '<span class="chip brand">Default</span>' : ''}
+                    </div>
+                    <div class="bank-card-meta">${[b.bank, b.holder, b.account ? 'A/C ' + b.account : '', b.ifsc ? 'IFSC ' + b.ifsc : ''].filter(Boolean).map(esc).join(' · ') || 'No details yet'}</div>
+                  </div>
+                  <div class="actions">
+                    ${b.isDefault ? '' : `<button type="button" class="btn btn-sm" data-setbank="${esc(b.id)}">Set default</button>`}
+                    <button type="button" class="btn btn-icon sm btn-ghost" data-editbank="${esc(b.id)}" title="Edit account" aria-label="Edit account">${ic('edit', 'ic-sm')}</button>
+                    <button type="button" class="btn btn-icon sm btn-ghost" style="color:var(--bad)" data-delbank="${esc(b.id)}" title="Delete account" aria-label="Delete account">${ic('trash', 'ic-sm')}</button>
+                  </div>
+                </div>`
+              )
+              .join('')}</div>`;
+          })()}
+        </div>
+        <div class="form-grid" style="margin-top:6px">
           <div class="field"><label>Default validity (days)</label><input id="coValidity" type="number" min="1" max="365" value="${Number(c.validity) || 15}"></div>
         </div>
         <div class="field" style="margin-top:14px">
@@ -2164,6 +2224,8 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
   async function quoteModal(q, prefillClient = null) {
     editing = q || null;
     const co = companyData();
+    const defBank = defaultBankFor(co);
+    const savedBanks = companyBanks(co);
     const current = q
       ? JSON.parse(JSON.stringify(q))
       : {
@@ -2184,10 +2246,10 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
           extra: 0,
           roundoff: 0,
           overallDiscount: 0,
-          bank: co.bank || '',
-          holder: co.holder || '',
-          account: co.account || '',
-          ifsc: co.ifsc || '',
+          bank: defBank.bank || '',
+          holder: defBank.holder || '',
+          account: defBank.account || '',
+          ifsc: defBank.ifsc || '',
           terms: co.terms || '',
           note: '',
           custom: {}
@@ -2340,11 +2402,22 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
               <span class="acc-chev">${ic('chevDown', 'ic-sm')}</span>
             </button>
             <div class="acc-collapse"><div class="acc-inner"><div class="acc-body">
+              ${
+                savedBanks.length
+                  ? `<div class="field" style="margin-bottom:12px">
+                      <label>Choose saved bank account</label>
+                      <select id="qBankSelect">
+                        <option value="">— Custom / edit below —</option>
+                        ${savedBanks.map((b) => `<option value="${esc(b.id)}" ${(current.account && current.account === b.account) ? 'selected' : ''}>${esc(b.label || b.bank)}${b.account ? ' · ' + esc(b.account.slice(-4).padStart(b.account.length, '•')) : ''}${b.isDefault ? ' (Default)' : ''}</option>`).join('')}
+                      </select>
+                    </div>`
+                  : ''
+              }
               <div class="form-grid">
-                <div class="field"><label>Bank name</label><input id="qBank" value="${esc(current.bank ?? co.bank ?? '')}"></div>
-                <div class="field"><label>Account holder</label><input id="qHolder" value="${esc(current.holder ?? co.holder ?? '')}"></div>
-                <div class="field"><label>Account number</label><input id="qAccount" value="${esc(current.account ?? co.account ?? '')}"></div>
-                <div class="field"><label>IFSC / Branch code</label><input id="qIfsc" value="${esc(current.ifsc ?? co.ifsc ?? '')}"></div>
+                <div class="field"><label>Bank name</label><input id="qBank" value="${esc(current.bank ?? defBank.bank ?? '')}"></div>
+                <div class="field"><label>Account holder</label><input id="qHolder" value="${esc(current.holder ?? defBank.holder ?? '')}"></div>
+                <div class="field"><label>Account number</label><input id="qAccount" value="${esc(current.account ?? defBank.account ?? '')}"></div>
+                <div class="field"><label>IFSC / Branch code</label><input id="qIfsc" value="${esc(current.ifsc ?? defBank.ifsc ?? '')}"></div>
               </div>
             </div></div></div>
           </div>
@@ -2674,6 +2747,18 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
     $$('[data-acc-toggle]', m).forEach((btn) => {
       btn.onclick = () => btn.closest('.accordion').classList.toggle('open');
     });
+    const bankSel = $('#qBankSelect', m);
+    if (bankSel) {
+      bankSel.onchange = () => {
+        const picked = savedBanks.find((b) => b.id === bankSel.value);
+        if (!picked) return;
+        $('#qBank', m).value = picked.bank || '';
+        $('#qHolder', m).value = picked.holder || '';
+        $('#qAccount', m).value = picked.account || '';
+        $('#qIfsc', m).value = picked.ifsc || '';
+        toast(`Selected ${picked.label || picked.bank}`);
+      };
+    }
 
     $('#addLine', m).onclick = () => {
       items.push({ productId: '', name: '', description: '', image: '', qty: 1, unit: 'Nos', rate: 0, discount: 0, gst: 18 });
@@ -3583,13 +3668,10 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
               gstin: $('#coGstin').value.trim(),
               phone: $('#coPhone').value.trim(),
               email: $('#coEmail').value.trim(),
-              bank: $('#coBank').value.trim(),
-              holder: $('#coHolder').value.trim(),
-              account: $('#coAccount').value.trim(),
-              ifsc: $('#coIfsc').value.trim(),
               validity: Math.max(1, Math.min(365, Number($('#coValidity').value) || 15)),
               terms: $('#coTerms').value
             });
+            syncLegacyBankFields(c);
             if (!save()) return false;
             toast('Company settings saved');
             setTimeout(() => render(), 450);
@@ -3598,6 +3680,44 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
           'Saved!',
           420
         );
+      });
+      on('addBankBtn', () => bankAccountModal());
+      $$('[data-editbank]').forEach((b) => {
+        b.onclick = () => {
+          const found = companyBanks().find((x) => x.id === b.dataset.editbank);
+          if (found) bankAccountModal(found);
+        };
+      });
+      $$('[data-setbank]').forEach((b) => {
+        b.onclick = () => {
+          const c = companyData();
+          for (const acc of companyBanks(c)) acc.isDefault = acc.id === b.dataset.setbank;
+          syncLegacyBankFields(c);
+          save();
+          renderPage();
+          toast('Default bank account updated');
+        };
+      });
+      $$('[data-delbank]').forEach((b) => {
+        b.onclick = async () => {
+          const c = companyData();
+          const banks = companyBanks(c);
+          const target = banks.find((x) => x.id === b.dataset.delbank);
+          if (!target) return;
+          const ok = await confirmDialog({
+            title: 'Delete bank account?',
+            message: `Remove "${target.label || target.bank}" from ${c.name}? Existing quotations keep their saved bank details.`,
+            confirmText: 'Hold to delete',
+            holdToConfirm: true
+          });
+          if (!ok) return;
+          c.banks = banks.filter((x) => x.id !== target.id);
+          if (c.banks.length && !c.banks.some((x) => x.isDefault)) c.banks[0].isDefault = true;
+          syncLegacyBankFields(c);
+          save();
+          renderPage();
+          toast('Bank account removed');
+        };
       });
       on('backup', backup);
       on('installApp', install);
@@ -3723,6 +3843,7 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
         x.params = cleanParams(x.params);
         for (const co of COMPANIES) {
           x.companies[co].params = cleanParams(x.companies[co].params || x.params);
+          ensureCompanyBanks(x.companies[co]);
         }
         const ok = await confirmDialog({
           title: 'Replace all local data?',
@@ -3922,32 +4043,103 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
     return rows;
   }
 
+  function bankAccountModal(existing) {
+    const c = companyData();
+    const banks = companyBanks(c);
+    const mObj = modal({
+      title: existing ? 'Edit Bank Account' : 'Add Bank Account',
+      cls: 'mini',
+      body: `<div class="form-grid">
+        <div class="field span-2"><label>Account label <span class="req">*</span></label><input id="bkLabel" value="${esc(existing?.label || '')}" placeholder="e.g. HDFC Primary Current / ICICI Secondary"></div>
+        <div class="field"><label>Bank name <span class="req">*</span></label><input id="bkName" value="${esc(existing?.bank || '')}" placeholder="HDFC Bank Ltd."></div>
+        <div class="field"><label>Account holder</label><input id="bkHolder" value="${esc(existing?.holder || '')}" placeholder="Account holder name"></div>
+        <div class="field"><label>Account number <span class="req">*</span></label><input id="bkAccount" value="${esc(existing?.account || '')}" placeholder="000000000000"></div>
+        <div class="field"><label>IFSC / Branch code</label><input id="bkIfsc" value="${esc(existing?.ifsc || '')}" placeholder="HDFC0000240"></div>
+        <div class="field span-2" style="margin-top:4px">
+          <label class="switch">
+            <input type="checkbox" id="bkDefault" ${(existing?.isDefault || !banks.length) ? 'checked' : ''}>
+            <span class="switch-track"></span>
+            <span>Set as default bank account for new quotations</span>
+          </label>
+        </div>
+      </div>`,
+      footer: `<button type="button" class="btn" id="cancelBank">Cancel</button>
+               <button type="button" class="btn btn-primary" id="saveBank">${btnInner('Save account', 'check')}</button>`
+    });
+    const m = mObj.el;
+    $('#bkLabel', m).focus();
+    $('#cancelBank', m).onclick = mObj.close;
+    $('#saveBank', m).onclick = (e) => {
+      clearFieldErrors(m);
+      const lblEl = $('#bkLabel', m);
+      const nameEl = $('#bkName', m);
+      const accEl = $('#bkAccount', m);
+      const label = lblEl.value.trim();
+      const bank = nameEl.value.trim();
+      const account = accEl.value.trim();
+      if (!label) return showFieldError(lblEl, 'Enter an account label');
+      if (!bank) return showFieldError(nameEl, 'Enter a bank name');
+      if (!account) return showFieldError(accEl, 'Enter an account number');
+      runButtonState(
+        e.currentTarget,
+        async () => {
+          const isDef = $('#bkDefault', m).checked || !banks.length;
+          if (isDef) for (const b of banks) b.isDefault = false;
+          const payload = {
+            id: existing?.id || uid(),
+            label,
+            bank,
+            holder: $('#bkHolder', m).value.trim(),
+            account,
+            ifsc: $('#bkIfsc', m).value.trim().toUpperCase(),
+            isDefault: isDef
+          };
+          if (existing) Object.assign(existing, payload);
+          else banks.push(payload);
+          syncLegacyBankFields(c);
+          if (!save()) return false;
+          setTimeout(() => {
+            mObj.close();
+            renderPage();
+            toast(existing ? 'Bank account updated' : 'Bank account added');
+          }, 80);
+          return true;
+        },
+        'Saved!',
+        350
+      );
+    };
+  }
+
   function mapCsvProducts(rows) {
     if (!rows.length) return { items: [], skipped: 0 };
     const headers = rows[0].map((h) => h.toLowerCase().replace(/[^a-z0-9]/g, ''));
     const idxOf = (...aliases) => headers.findIndex((h) => aliases.includes(h));
     const iName = idxOf('name', 'item', 'itemname', 'product', 'productname', 'parameter', 'title');
-    const iDesc = idxOf('description', 'desc', 'details', 'specification', 'spec');
+    const iDesc = idxOf('description', 'desc', 'discription', 'details', 'specification', 'spec');
     const iUnit = idxOf('unit', 'uom');
-    const iRate = idxOf('rate', 'price', 'amount', 'unitprice', 'cost');
-    const iGst = idxOf('gst', 'tax', 'gstpercent', 'gstpct', 'taxrate');
+    const iRate = idxOf('defaultrate', 'rate', 'price', 'amount', 'unitprice', 'cost', 'mrp');
+    const iGst = idxOf('gst', 'gstpercent', 'gstpct', 'gstpercentage', 'tax', 'taxrate', 'taxpercent');
     const iCode = idxOf('code', 'sku', 'itemcode');
     const iHsn = idxOf('hsn', 'sac', 'hsncode', 'hsnsac');
-    const hasHeader = iName >= 0;
+    const hasHeader = iName >= 0 || iRate >= 0 || iDesc >= 0;
     const dataRows = hasHeader ? rows.slice(1) : rows;
     const items = [];
     let skipped = 0;
     for (const r of dataRows) {
-      const name = String(hasHeader ? r[iName] || '' : r[0] || '').trim();
+      const name = String(hasHeader ? (iName >= 0 ? r[iName] || '' : '') : r[0] || '').trim();
       if (!name) { skipped++; continue; }
-      const rateRaw = hasHeader ? (iRate >= 0 ? r[iRate] : 0) : r[2];
-      const gstRaw = hasHeader ? (iGst >= 0 ? r[iGst] : 18) : r[3];
+      const rawDesc = hasHeader ? (iDesc >= 0 ? r[iDesc] || '' : '') : r[1] || '';
+      const rawGst = hasHeader ? (iGst >= 0 ? r[iGst] : '') : (r[2] ?? '');
+      const rawRate = hasHeader ? (iRate >= 0 ? r[iRate] : 0) : (r[3] ?? 0);
+      const gstClean = String(rawGst ?? '').replace(/[^0-9.-]/g, '').trim();
+      const rateClean = String(rawRate ?? '').replace(/[^0-9.-]/g, '').trim();
       items.push({
         name,
-        description: String(hasHeader ? (iDesc >= 0 ? r[iDesc] || '' : '') : r[1] || '').trim(),
+        description: String(rawDesc).trim(),
         unit: String(hasHeader ? (iUnit >= 0 ? r[iUnit] || 'Nos' : 'Nos') : r[4] || 'Nos').trim() || 'Nos',
-        rate: safeNum(String(rateRaw ?? '0').replace(/[^0-9.-]/g, '')),
-        gst: safeNum(String(gstRaw ?? '18').replace(/[^0-9.-]/g, ''), 0, 100),
+        rate: rateClean === '' ? 0 : safeNum(rateClean),
+        gst: gstClean === '' ? 0 : safeNum(gstClean, 0, 100),
         code: String(hasHeader ? (iCode >= 0 ? r[iCode] || '' : '') : '').trim(),
         hsn: String(hasHeader ? (iHsn >= 0 ? r[iHsn] || '' : '') : '').trim()
       });
@@ -3960,7 +4152,7 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
     const mObj = modal({
       title: `Import Catalogue CSV (${companyData().name})`,
       cls: 'mini',
-      body: `<p class="field-hint" style="margin:0 0 12px">Upload a CSV with columns: <strong>name, description, unit, rate, gst, code, hsn</strong>.</p>
+      body: `<p class="field-hint" style="margin:0 0 12px">Minimum columns: <strong>product name, description, gst (optional), default rate</strong>. Optional: unit, code, hsn.</p>
         <label class="csv-drop" id="csvDropZone" for="csvItemsFile">
           ${ic('upload', 'ic-lg')}
           <strong style="font-size:13.5px;color:var(--ink)">Choose CSV file or drop it here</strong>
@@ -4014,7 +4206,7 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
     dropZone.ondragleave = () => dropZone.classList.remove('drag');
     dropZone.ondrop = (e) => { e.preventDefault(); dropZone.classList.remove('drag'); handleFile(e.dataTransfer?.files?.[0]); };
     $('#dlSampleCsv', m).onclick = () => {
-      const sample = 'name,description,unit,rate,gst,code,hsn\n"Acoustic Wall Panel","600x600mm fabric finish",Sq.ft,450,18,AWP-01,6809\n"LED Linear Light 40W","1200mm recessed profile",Nos,1200,18,LLL-40,9405\n';
+      const sample = 'product name,description,gst,default rate\n"Acoustic Wall Panel","600x600mm fabric finish",18,450\n"LED Linear Light 40W","1200mm recessed profile",18,1200\n"Site Consultation","On-site layout visit",,2500\n';
       const url = URL.createObjectURL(new Blob([sample], { type: 'text/csv;charset=utf-8;' }));
       const a = document.createElement('a');
       a.href = url;

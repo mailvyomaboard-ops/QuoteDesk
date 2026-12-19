@@ -843,6 +843,30 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
     );
   }
 
+  function skeletonAuditHtml(count = 4) {
+    return `<div class="audit-list">${Array.from({ length: count })
+      .map(
+        () => `<div class="skel-audit-row">
+          <div class="skel skel-line w60"></div>
+          <div class="skel skel-line sm" style="width:72px"></div>
+        </div>`
+      )
+      .join('')}</div>`;
+  }
+
+  function skeletonTableHtml(rows = 3) {
+    return `<div class="card card-flush">${Array.from({ length: rows })
+      .map(
+        () => `<div class="skel-row">
+          <div class="skel skel-line w80"></div>
+          <div class="skel skel-line w60"></div>
+          <div class="skel skel-line w40"></div>
+          <div class="skel skel-line w60"></div>
+        </div>`
+      )
+      .join('')}</div>`;
+  }
+
   function switchCompany(nextCo) {
     if (!COMPANIES.includes(nextCo) || company === nextCo) return;
     company = nextCo;
@@ -850,11 +874,12 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
     quoteSearchTerm = '';
     productSearchTerm = '';
     clientSearchTerm = '';
+    closeMoreDropup();
     document.documentElement.dataset.theme = company;
     const tm = document.querySelector('meta[name="theme-color"]');
-    if (tm) tm.content = company === 'green-gallery' ? '#164e38' : '#1d4ed8';
+    if (tm) tm.content = company === 'green-gallery' ? '#0e3d2b' : '#173c9c';
 
-    // Animate the sliding pill smoothly in place before updating workspace content.
+    // Slide the metallic pill smoothly and show brief skeletal refresh before revealing new workspace.
     const track = $('.ws-pill-track');
     if (track) {
       track.dataset.active = company;
@@ -863,24 +888,81 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
         b.classList.toggle('active', active);
         b.setAttribute('aria-selected', String(active));
       });
+      const mainEl = $('#main');
+      if (mainEl && page === 'dashboard') {
+        mainEl.innerHTML = `<div class="skel-stack" style="margin-bottom:18px"><div class="skel skel-line sm" style="width:90px"></div><div class="skel skel-line lg" style="width:210px"></div></div>${skeletonTableHtml(4)}`;
+      }
       setTimeout(() => {
         refreshShellDataOnly();
-        toast(`Workspace: ${companyData().name}`);
-      }, 170);
+        toast(`${companyData().name} workspace`);
+      }, 190);
       return;
     }
     render();
-    toast(`Workspace: ${companyData().name}`);
+    toast(`${companyData().name} workspace`);
+  }
+
+  let moreDropupEl = null;
+  function closeMoreDropup() {
+    if (moreDropupEl) {
+      moreDropupEl.remove();
+      moreDropupEl = null;
+    }
+    const moreBtn = $('#mnavMoreBtn');
+    if (moreBtn) moreBtn.setAttribute('aria-expanded', 'false');
+  }
+
+  function toggleMoreDropup(anchorBtn) {
+    if (moreDropupEl) {
+      closeMoreDropup();
+      return;
+    }
+    closeMenus();
+    closeAllDropdowns();
+    const qCnt = db.quotes.filter((q) => q.company === company).length;
+    const cCnt = db.clients.filter((x) => x.company === company).length;
+    const pCnt = db.products.filter((x) => x.company === company).length;
+    const menu = document.createElement('div');
+    menu.className = 'more-dropup';
+    menu.setAttribute('role', 'menu');
+    menu.innerHTML = `
+      <button type="button" class="more-dropup-item ${page === 'quotes' ? 'active' : ''}" data-du-page="quotes">${ic('file', 'ic-sm')}<span>Quotations</span>${qCnt ? `<span class="more-dropup-badge">${qCnt}</span>` : ''}</button>
+      <button type="button" class="more-dropup-item ${page === 'clients' ? 'active' : ''}" data-du-page="clients">${ic('users', 'ic-sm')}<span>Clients</span>${cCnt ? `<span class="more-dropup-badge">${cCnt}</span>` : ''}</button>
+      <button type="button" class="more-dropup-item ${page === 'products' ? 'active' : ''}" data-du-page="products">${ic('box', 'ic-sm')}<span>Catalogue</span>${pCnt ? `<span class="more-dropup-badge">${pCnt}</span>` : ''}</button>
+      <button type="button" class="more-dropup-item ${page === 'designer' ? 'active' : ''}" data-du-page="designer">${ic('sliders', 'ic-sm')}<span>Form Designer</span></button>
+      <div class="more-dropup-sep"></div>
+      <button type="button" class="more-dropup-item" data-du-cmd>${ic('search', 'ic-sm')}<span>Quick Search</span></button>
+    `;
+    document.body.append(menu);
+    moreDropupEl = menu;
+    anchorBtn?.setAttribute('aria-expanded', 'true');
+    $$('[data-du-page]', menu).forEach((b) => {
+      b.onclick = (e) => {
+        e.stopPropagation();
+        closeMoreDropup();
+        page = b.dataset.duPage;
+        window.scrollTo({ top: 0, behavior: 'instant' });
+        render();
+      };
+    });
+    const cmdDu = $('[data-du-cmd]', menu);
+    if (cmdDu) {
+      cmdDu.onclick = (e) => {
+        e.stopPropagation();
+        closeMoreDropup();
+        openCommandPalette();
+      };
+    }
   }
 
   function refreshShellDataOnly() {
     const coName = companyData().name;
-    const mark = $('.sidebar .brand-mark-txt');
-    if (mark) mark.textContent = company === 'green-gallery' ? 'GG' : 'A';
+    const crest = company === 'green-gallery' ? 'GG' : 'A';
+    $$('.brand-mark-txt').forEach((el) => { el.textContent = crest; });
     const sub = $('.sidebar .brand-sub');
     if (sub) sub.textContent = coName;
-    const tag = $('.topbar .company-tag');
-    if (tag) tag.innerHTML = `<span class="ws-dot ${company}"></span>${esc(coName)}`;
+    const coCrumb = $('.topbar .co-crumb');
+    if (coCrumb) coCrumb.textContent = coName;
     const crumb = $('.topbar-crumb strong');
     if (crumb) crumb.textContent = pageMeta(page);
     const items = navItems();
@@ -905,11 +987,12 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
   function shell() {
     document.documentElement.dataset.theme = company;
     const tm = document.querySelector('meta[name="theme-color"]');
-    if (tm) tm.content = company === 'green-gallery' ? '#164e38' : '#1d4ed8';
+    if (tm) tm.content = company === 'green-gallery' ? '#0e3d2b' : '#173c9c';
     const items = navItems();
     const online = navigator.onLine;
     const coName = companyData().name;
     const crest = company === 'green-gallery' ? 'GG' : 'A';
+    const inMore = ['quotes', 'clients', 'products', 'designer'].includes(page);
 
     $('#app').innerHTML = `<div class="app-shell">
       <aside class="sidebar" aria-label="Primary navigation">
@@ -921,6 +1004,7 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
           </div>
         </div>
 
+        <div class="nav-section-lbl">Workspace</div>
         <nav class="nav-group">
           ${items
             .map(
@@ -935,7 +1019,7 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
         <div class="sidebar-foot">
           <div class="sidebar-storage">
             ${ic('shield', 'ic-sm')}
-            <span>${localStorage.getItem(TOKEN_KEY) ? 'Cloud sync configured. Local copy always kept safe.' : 'Saved locally on this device. Configure Cloud Sync or export JSON backups in Settings.'}</span>
+            <span>${localStorage.getItem(TOKEN_KEY) ? 'Cloud sync configured. Local copy kept safely on device.' : 'Saved locally. Cloud sync & JSON backups available in Settings.'}</span>
           </div>
         </div>
       </aside>
@@ -944,11 +1028,11 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
         <header class="topbar">
           <div class="topbar-left">
             <div class="topbar-brand-mobile">
-              <div class="brand-mark" style="width:30px;height:30px;border-radius:9px"><span class="brand-mark-txt" style="font-size:12px">${crest}</span></div>
+              <div class="brand-mark" style="width:30px;height:30px;border-radius:8px"><span class="brand-mark-txt" style="font-size:12px">${crest}</span></div>
               <span>QuoteDesk</span>
             </div>
             <div class="topbar-crumb">
-              <span class="company-tag"><span class="ws-dot ${company}"></span>${esc(coName)}</span>
+              <span class="co-crumb">${esc(coName)}</span>
               ${ic('chevRight', 'ic-sm')}
               <strong>${pageMeta(page)}</strong>
             </div>
@@ -960,23 +1044,19 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
               <span class="cmd-txt">Quick search…</span>
               <span class="cmd-kbd">Ctrl K</span>
             </button>
-            <div class="offline-dot ${online ? '' : 'is-offline'}" id="netBadge" title="${online ? 'Online' : 'Working offline — changes saved locally'}">
-              <span class="status-pulse"></span>
-              <span class="net-txt">${online ? 'Live' : 'Offline'}</span>
-            </div>
             ${page !== 'dashboard' ? `<button type="button" class="btn btn-primary btn-sm" id="topNewQuote">${ic('plus', 'ic-sm')}<span class="btn-lbl-txt">New quote</span></button>` : `<button type="button" class="btn btn-primary btn-sm" id="topNewQuote" style="display:none">${ic('plus', 'ic-sm')}<span class="btn-lbl-txt">New quote</span></button>`}
           </div>
         </header>
 
+        <div class="offline-banner ${online ? 'hide' : ''}" id="offlineBanner" role="status">
+          ${ic('alert', 'ic-sm')}<span>Working offline — changes are saved safely on this device</span>
+        </div>
+
         <div class="ws-rail" aria-label="Company workspace switcher">
           <div class="ws-pill-track" data-active="${company}" role="tablist" aria-label="Switch company workspace">
             <div class="ws-pill-thumb" aria-hidden="true"></div>
-            <button type="button" class="ws-pill-btn ${company === 'alliance' ? 'active' : ''}" data-switch-co="alliance" role="tab" aria-selected="${company === 'alliance'}">
-              <span class="ws-dot alliance"></span><span>Alliance</span>
-            </button>
-            <button type="button" class="ws-pill-btn ${company === 'green-gallery' ? 'active' : ''}" data-switch-co="green-gallery" role="tab" aria-selected="${company === 'green-gallery'}">
-              <span class="ws-dot green-gallery"></span><span>Green Gallery</span>
-            </button>
+            <button type="button" class="ws-pill-btn ${company === 'alliance' ? 'active' : ''}" data-switch-co="alliance" role="tab" aria-selected="${company === 'alliance'}">Alliance</button>
+            <button type="button" class="ws-pill-btn ${company === 'green-gallery' ? 'active' : ''}" data-switch-co="green-gallery" role="tab" aria-selected="${company === 'green-gallery'}">Green Gallery</button>
           </div>
         </div>
 
@@ -984,13 +1064,18 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
       </div>
 
       <nav class="mobile-nav" aria-label="Mobile navigation">
-        ${items
-          .map(
-            (n) => `<button type="button" class="mnav-btn ${page === n.id ? 'active' : ''}" data-page="${n.id}">
-              ${ic(n.icon)}<span>${n.short}</span>
-            </button>`
-          )
-          .join('')}
+        <button type="button" class="mnav-btn ${page === 'dashboard' ? 'active' : ''}" data-page="dashboard">
+          ${ic('home')}<span>Home</span>
+        </button>
+        <button type="button" class="mnav-fab" id="mobileNewFab" aria-label="New quotation">
+          ${ic('plus')}
+        </button>
+        <button type="button" class="mnav-btn ${page === 'settings' ? 'active' : ''}" data-page="settings">
+          ${ic('settings')}<span>Settings</span>
+        </button>
+        <button type="button" class="mnav-btn ${inMore ? 'active' : ''}" id="mnavMoreBtn" aria-haspopup="menu" aria-expanded="false">
+          ${ic('more')}<span>More</span>
+        </button>
       </nav>
     </div>`;
 
@@ -999,6 +1084,7 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
     });
     $$('[data-page]').forEach((b) => {
       b.onclick = () => {
+        closeMoreDropup();
         page = b.dataset.page;
         window.scrollTo({ top: 0, behavior: 'instant' });
         render();
@@ -1006,6 +1092,10 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
     });
     const tnq = $('#topNewQuote');
     if (tnq) tnq.onclick = () => quoteModal();
+    const fab = $('#mobileNewFab');
+    if (fab) fab.onclick = () => { closeMoreDropup(); quoteModal(); };
+    const moreBtn = $('#mnavMoreBtn');
+    if (moreBtn) moreBtn.onclick = (e) => { e.stopPropagation(); toggleMoreDropup(moreBtn); };
     const cmdBtn = $('#openCmdPalette');
     if (cmdBtn) cmdBtn.onclick = openCommandPalette;
     renderPage();
@@ -1025,12 +1115,15 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
   function renderPage() {
     const m = $('#main');
     if (!m) return;
+    m.classList.remove('page-enter');
     if (page === 'dashboard') m.innerHTML = dashboardPage();
     else if (page === 'quotes') m.innerHTML = quotesPage();
     else if (page === 'clients') m.innerHTML = clientsPage();
     else if (page === 'products') m.innerHTML = productsPage();
     else if (page === 'designer') m.innerHTML = designerPage();
     else if (page === 'settings') m.innerHTML = settingsPage();
+    void m.offsetWidth;
+    m.classList.add('page-enter');
     bindPage();
   }
 
@@ -1118,41 +1211,29 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
         : ''
     }
 
-    <div class="stats-grid">
-      <div class="stat-card hero">
-        <div class="stat-top">
-          <span class="stat-label">Quotation Value</span>
-          <span class="stat-icon">${ic('wallet', 'ic-sm')}</span>
-        </div>
-        <div class="stat-value tnum">${money(totalVal)}</div>
-        <div class="stat-foot"><span>${valShare}% accepted · incl. GST</span></div>
-        <div class="hero-bar" role="progressbar" aria-valuenow="${valShare}" aria-valuemin="0" aria-valuemax="100">
-          <div class="hero-bar-fill" style="width:${valShare}%"></div>
+    <div class="kpi-strip">
+      <div class="kpi-cell anchor">
+        <div class="kpi-label"><span>Quotation Value</span><span>${ic('wallet', 'ic-sm')}</span></div>
+        <div class="kpi-num">${money(totalVal)}</div>
+        <div class="kpi-sub">${valShare}% accepted · incl. GST</div>
+        <div class="kpi-meter" role="progressbar" aria-valuenow="${valShare}" aria-valuemin="0" aria-valuemax="100">
+          <div class="kpi-meter-fill" style="width:${valShare}%"></div>
         </div>
       </div>
-      <div class="stat-card">
-        <div class="stat-top">
-          <span class="stat-label">Total Quotes</span>
-          <span class="stat-icon">${ic('file', 'ic-sm')}</span>
-        </div>
-        <div class="stat-value tnum">${qs.length}</div>
-        <div class="stat-foot">Avg. ${moneyCompact(avgVal)} per quote</div>
+      <div class="kpi-cell">
+        <div class="kpi-label"><span>Quotes Issued</span></div>
+        <div class="kpi-num">${qs.length}</div>
+        <div class="kpi-sub">Avg. ${moneyCompact(avgVal)} / quote</div>
       </div>
-      <div class="stat-card">
-        <div class="stat-top">
-          <span class="stat-label">Accepted</span>
-          <span class="stat-icon" style="background:var(--ok-bg);color:var(--ok)">${ic('checkCircle', 'ic-sm')}</span>
-        </div>
-        <div class="stat-value tnum">${accepted.length}</div>
-        <div class="stat-foot">${winRate}% conversion · ${moneyCompact(acceptedVal)}</div>
+      <div class="kpi-cell">
+        <div class="kpi-label"><span>Accepted</span></div>
+        <div class="kpi-num">${accepted.length}</div>
+        <div class="kpi-sub">${winRate}% conversion · ${moneyCompact(acceptedVal)}</div>
       </div>
-      <div class="stat-card">
-        <div class="stat-top">
-          <span class="stat-label">Pending</span>
-          <span class="stat-icon" style="background:var(--warn-bg);color:var(--warn)">${ic('clock', 'ic-sm')}</span>
-        </div>
-        <div class="stat-value tnum">${pending.length}</div>
-        <div class="stat-foot">${overdueCount ? `<span style="color:var(--bad);font-weight:700">${overdueCount} overdue</span> · ` : ''}${moneyCompact(pendingVal)}</div>
+      <div class="kpi-cell">
+        <div class="kpi-label"><span>Pending</span></div>
+        <div class="kpi-num">${pending.length}</div>
+        <div class="kpi-sub">${overdueCount ? `<span style="color:var(--bad);font-weight:600">${overdueCount} overdue</span> · ` : ''}${moneyCompact(pendingVal)}</div>
       </div>
     </div>
 
@@ -1239,7 +1320,7 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
           ${dist
             .map(
               (d) => `<div class="dist-row" data-jump-status="${d.status}" role="button" tabindex="0">
-                <span class="dist-dot ${d.status}"></span>
+                <span class="dist-sw ${d.status}"></span>
                 <span class="dist-name">${d.status}</span>
                 <span class="dist-count">${d.count}</span>
                 <span class="dist-amt">${moneyCompact(d.value)}</span>
@@ -1289,12 +1370,12 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
             ? `<div class="activity-list">
                 ${activity
                   .map(
-                    ({ q, at }) => `<div class="act-item" style="cursor:pointer" data-preview="${esc(q.id)}">
-                      <span class="act-ic ${esc(q.status)}">${ic(q.status === 'Accepted' ? 'checkCircle' : q.status === 'Rejected' ? 'alert' : 'file', 'ic-sm')}</span>
-                      <div class="act-body">
+                    ({ q, at }) => `<div class="act-item" data-preview="${esc(q.id)}">
+                      <div style="min-width:0">
                         <div class="act-title">${esc(q.id)} · ${esc(q.clientCompany || q.clientName || 'Client')}</div>
-                        <div class="act-meta">${esc(q.status)} · ${money(q.total)} · <span data-rel="${esc(at)}">${relTime(at)}</span></div>
+                        <div class="act-meta">${esc(q.status)} · ${money(q.total)}</div>
                       </div>
+                      <span class="act-time" data-rel="${esc(at)}">${relTime(at)}</span>
                     </div>`
                   )
                   .join('')}
@@ -1305,26 +1386,11 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
     </div>
 
     <div class="quick-ribbon">
-      <button type="button" class="quick-tile" id="newQuote2">
-        <span class="qt-ic">${ic('plus', 'ic-sm')}</span>
-        <b>New Quote</b>
-        <span>Draft & export A4 PDF</span>
-      </button>
-      <button type="button" class="quick-tile" id="addClient">
-        <span class="qt-ic">${ic('users', 'ic-sm')}</span>
-        <b>Add Client</b>
-        <span>Billing, state & GSTIN</span>
-      </button>
-      <button type="button" class="quick-tile" id="addProduct">
-        <span class="qt-ic">${ic('box', 'ic-sm')}</span>
-        <b>Add Item</b>
-        <span>Reusable rates & GST</span>
-      </button>
-      <button type="button" class="quick-tile" id="openDesigner">
-        <span class="qt-ic">${ic('sliders', 'ic-sm')}</span>
-        <b>Form Designer</b>
-        <span>Customize quote fields</span>
-      </button>
+      <span class="quick-ribbon-lbl">Shortcuts</span>
+      <button type="button" class="btn btn-sm" id="newQuote2">${ic('plus', 'ic-sm')}<span>New quote</span></button>
+      <button type="button" class="btn btn-sm" id="addClient">${ic('users', 'ic-sm')}<span>Add client</span></button>
+      <button type="button" class="btn btn-sm" id="addProduct">${ic('box', 'ic-sm')}<span>Add item</span></button>
+      <button type="button" class="btn btn-sm" id="openDesigner">${ic('sliders', 'ic-sm')}<span>Form designer</span></button>
     </div>`;
   }
 
@@ -2806,6 +2872,7 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
             </table>
           </div>
         </div>
+        <div class="qp-metallic-line"></div>
 
         <div class="qp-parties">
           <div class="qp-party-box">
@@ -3563,7 +3630,7 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
           $('#apiToken')?.focus();
           return;
         }
-        if (box) box.innerHTML = `<div class="field-hint" style="margin-top:10px">Loading audit events…</div>`;
+        if (box) box.innerHTML = skeletonAuditHtml(4);
         try {
           const r = await fetchWithTimeout(`${apiBaseUrl()}/api/audit/${company}`, {
             headers: { Authorization: `Bearer ${token}` }
@@ -3915,21 +3982,19 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
   function render() {
     closeMenus();
     closeAllDropdowns();
+    closeMoreDropup();
     shell();
   }
 
   function updateNetStatus() {
-    const b = $('#netBadge');
-    if (!b) return;
-    const online = navigator.onLine;
-    b.className = `offline-dot ${online ? '' : 'is-offline'}`;
-    const txt = b.querySelector('.net-txt');
-    if (txt) txt.textContent = online ? 'Live' : 'Offline';
+    const banner = $('#offlineBanner');
+    if (banner) banner.classList.toggle('hide', navigator.onLine);
   }
 
   document.addEventListener('click', () => {
     closeAllDropdowns();
     closeMenus();
+    closeMoreDropup();
   });
 
   document.addEventListener('keydown', (e) => {
@@ -3939,6 +4004,10 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
       return;
     }
     if (e.key !== 'Escape') return;
+    if (moreDropupEl) {
+      closeMoreDropup();
+      return;
+    }
     if (document.querySelector('.qdd.open')) {
       closeAllDropdowns();
       return;

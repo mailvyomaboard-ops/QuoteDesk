@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.2.0 — 2026-12-19
+
+### Executive Craft, True Metallic Silver/Gold & Streamlined Mobile Dock
+- **Removed "Live" pill dot & all flat-dot-in-pill patterns** across the entire UI (replaced with clean typographic workspace labels, restrained hairline status tags, and a quiet offline banner shown only when disconnected).
+- **True Brushed Metallic Tokens on Pure White**:
+  - **Alliance**: Shades of midnight/royal blue (`#0b1c4d`, `#173c9c`, `#2856cf`) paired with multi-stop specular brushed **metallic silver** on pure `#ffffff` paper and canvas.
+  - **Green Gallery**: Shades of obsidian/emerald green (`#072117`, `#0e3d2b`, `#1a5b42`) paired with multi-stop specular 24K brushed **metallic gold** on pure `#ffffff` paper and canvas — **zero yellow/cream box washes**.
+- **Pure-White Metallic A4 Quotation Preview**: Upgraded header foil bar, brushed metallic divider rule, pure-white `Bill To` / `From` cards with metallic top rules, obsidian-brand table headers underlined by metallic foil, pure-white Tax Summary and Bank Details cards, and crisp `Grand Total` band.
+- **Asymmetric Editorial Dashboard (Linear/Stripe Style)**: Replaced 4 identical stat cards with a single hairline-divided executive **KPI Strip** (dark brand anchor + 3 clean open columns), metallic trend bars, hairline **Live Activity** feed, and compact horizontal **Shortcuts** ribbon.
+- **Streamlined 4-Slot Mobile Dock + Upward `More` Drop-Up Pill**: `Home`, elevated metallic `+` quick-create button, `Settings`, and `••• More` opening a floating glass upward drop-up menu (`Quotations`, `Clients`, `Catalogue`, `Form Designer`, `Quick Search`).
+- **Sleek Motion & Skeleton Shimmer Loading**: Replaced loading spinner circles with GPU-animated **skeleton shimmer rows** (audit log & workspace refresh) and button shimmer progress sweeps + subtle specular hover sheen.
+- Pinned scrolling inside `.modal.preview-modal` body while keeping `@media print` full A4 overflow preserved.
+- Bumped PWA service worker cache to `quotedesk-shell-v13`.
+
 ## 2.1.0 — 2026-12-19
 
 ### Executive Polish, Sliding Workspace Switcher & Real-Time Upgrades

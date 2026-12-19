@@ -157,7 +157,6 @@ body {
   letter-spacing: -0.006em;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  overflow-x: hidden;
 }
 
 button, input, select, textarea { font: inherit; color: inherit; letter-spacing: inherit; }
@@ -219,11 +218,11 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: non
 /* =========================================================================
    App Shell
    ========================================================================= */
+/* App Shell (no transform/animation wrapper that can break position: fixed!) */
 .app-shell {
   min-height: 100dvh;
   display: grid;
   grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
-  animation: appReveal 320ms var(--ease);
 }
 
 /* Sidebar */
@@ -341,8 +340,8 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: non
 }
 .sidebar-storage .ic { color: var(--metal-deep); margin-top: 1px; }
 
-/* Main Column */
-.content-col { min-width: 0; display: flex; flex-direction: column; }
+/* Main Column (overflow-x: clip avoids breaking position: fixed on mobile!) */
+.content-col { min-width: 0; display: flex; flex-direction: column; overflow-x: clip; }
 
 .topbar {
   position: sticky;
@@ -531,7 +530,7 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: non
 .ws-pill-btn.active { color: #ffffff; letter-spacing: -0.005em; }
 [data-theme="green-gallery"] .ws-pill-btn.active { color: var(--metal-hi); }
 
-/* Smooth Velvety Ease-In-Out Page Transitions */
+/* Smooth Velvety Ease-In-Out Page Transitions (no persistent will-change layer) */
 .main {
   width: 100%;
   max-width: 1220px;
@@ -539,14 +538,13 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: non
   padding: 28px clamp(16px, 3vw, 40px) 84px;
   min-width: 0;
   touch-action: pan-y;
-  will-change: transform, opacity;
-  transition: opacity 120ms cubic-bezier(0.4, 0, 1, 1), transform 120ms cubic-bezier(0.4, 0, 1, 1);
+  transition: opacity 115ms cubic-bezier(0.4, 0, 1, 1), transform 115ms cubic-bezier(0.4, 0, 1, 1);
 }
 .main.page-exit-left { opacity: 0; transform: translate3d(-18px, 0, 0); }
 .main.page-exit-right { opacity: 0; transform: translate3d(18px, 0, 0); }
-.main.page-enter { animation: pageSlideUp 320ms cubic-bezier(0.4, 0, 0.2, 1) both; }
-.main.page-enter-left { animation: pageSlideLeft 330ms cubic-bezier(0.4, 0, 0.2, 1) both; }
-.main.page-enter-right { animation: pageSlideRight 330ms cubic-bezier(0.4, 0, 0.2, 1) both; }
+.main.page-enter { animation: pageSlideUp 320ms cubic-bezier(0.4, 0, 0.2, 1); }
+.main.page-enter-left { animation: pageSlideLeft 330ms cubic-bezier(0.4, 0, 0.2, 1); }
+.main.page-enter-right { animation: pageSlideRight 330ms cubic-bezier(0.4, 0, 0.2, 1); }
 
 /* =========================================================================
    Page Headers & Deliberate Typography
@@ -814,8 +812,10 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: non
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  flex-wrap: wrap;
   margin-bottom: 14px;
 }
+.card-head > .btn, .card-head > .chip { flex-shrink: 0; }
 .card-flush .card-head { padding: 16px 20px 13px; margin-bottom: 0; border-bottom: 1px solid var(--line); }
 .card-head h2, .card-head h3 { margin: 0; font-size: 14.5px; font-weight: 600; letter-spacing: -0.015em; color: var(--ink); }
 .card-head-sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
@@ -1709,20 +1709,28 @@ table.data-table tbody tr.clickable:hover { background: var(--surface-2); }
   .ws-rail { padding: 8px 12px; }
   .main { padding: 18px 16px 104px; }
 
-  /* Mobile Dock: Floating Nav Pill [••• More | Home | Settings] + Standalone Right FAB [+] */
+  /* Mobile Dock: viewport-fixed directly under #app, always centered & locked */
   .mobile-nav { display: none !important; }
   .mobile-dock-wrap {
     position: fixed;
-    left: 14px;
-    right: 14px;
+    left: 0;
+    right: 0;
     bottom: max(12px, env(safe-area-inset-bottom));
+    padding: 0 14px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 35;
+    pointer-events: none;
+    transition: opacity 180ms ease, transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .mobile-dock-inner {
+    width: 100%;
+    max-width: 420px;
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 12px;
-    z-index: 35;
-    pointer-events: none;
-    transition: opacity 200ms ease, transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
   }
   body:has(.modal-backdrop) .mobile-dock-wrap {
     opacity: 0;
@@ -1733,12 +1741,12 @@ table.data-table tbody tr.clickable:hover { background: var(--surface-2); }
     position: relative;
     pointer-events: auto;
     flex: 1;
-    max-width: 310px;
+    min-width: 0;
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     align-items: center;
     gap: 2px;
-    background: rgba(255, 255, 255, 0.94);
+    background: rgba(255, 255, 255, 0.96);
     backdrop-filter: blur(22px);
     -webkit-backdrop-filter: blur(22px);
     border: 1px solid var(--metal-border);
@@ -1755,7 +1763,7 @@ table.data-table tbody tr.clickable:hover { background: var(--surface-2); }
     top: 5px;
     bottom: 5px;
     left: 6px;
-    width: calc((100% - 12px - 4px) / 3);
+    width: calc((100% - 16px) / 3);
     border-radius: var(--r-pill);
     background: var(--brand-soft);
     border: 1px solid var(--brand-border);

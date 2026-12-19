@@ -55,7 +55,7 @@
   const SYNC_KEY = 'quotedesk-last-sync';
   const STATUSES = ['Pending', 'Sent', 'Accepted', 'Rejected', 'Expired'];
   const COMPANIES = ['alliance', 'green-gallery'];
-  const PAGE_ORDER = ['dashboard', 'quotes', 'clients', 'products', 'designer', 'settings'];
+  const PAGE_ORDER = ['designer', 'products', 'clients', 'quotes', 'dashboard', 'settings'];
   const normalizeStatus = (s) => (!s || s === 'Draft' ? 'Pending' : STATUSES.includes(s) ? s : 'Pending');
 
   function apiBaseUrl() {
@@ -1076,14 +1076,19 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
     const thumb = $('.mnav-thumb');
     const pill = $('.mobile-dock-pill');
     if (!thumb || !pill) return;
-    const rect = pill.getBoundingClientRect();
-    const usableW = Math.max(0, rect.width - 12);
-    const slotW = (usableW - 4) / 3;
-    const targetX =
-      dragOffsetPx !== null
-        ? Math.max(0, Math.min(usableW - slotW, dragOffsetPx))
-        : slotIdx * (slotW + 2);
-    thumb.style.transform = `translate3d(${targetX}px, 0, 0)`;
+    const btns = $$('.mnav-btn', pill);
+    const targetBtn = btns[Math.max(0, Math.min(2, slotIdx))];
+    if (!targetBtn) return;
+    // Measure actual button geometry so active pill stays pixel-centered on every screen & page!
+    if (targetBtn.offsetWidth > 0) {
+      thumb.style.width = `${targetBtn.offsetWidth}px`;
+    }
+    if (dragOffsetPx !== null) {
+      const maxOffset = Math.max(0, pill.clientWidth - 12 - (thumb.offsetWidth || targetBtn.offsetWidth));
+      thumb.style.transform = `translate3d(${Math.max(0, Math.min(maxOffset, dragOffsetPx))}px, 0, 0)`;
+    } else {
+      thumb.style.transform = `translate3d(${Math.max(0, targetBtn.offsetLeft - 6)}px, 0, 0)`;
+    }
   }
 
   function refreshDockAndNav() {
@@ -1222,8 +1227,9 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
 
         <main class="main" id="main"></main>
       </div>
-
-      <div class="mobile-dock-wrap" aria-label="Mobile navigation">
+    </div>
+    <div class="mobile-dock-wrap" aria-label="Mobile navigation">
+      <div class="mobile-dock-inner">
         <nav class="mobile-dock-pill" id="mobileDockPill">
           <div class="mnav-thumb" aria-hidden="true"></div>
           <button type="button" class="mnav-btn ${inMore ? 'active' : ''}" id="mnavMoreBtn" aria-haspopup="menu" aria-expanded="false">
@@ -1263,6 +1269,7 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
     bindNavDockScrub();
     renderPage();
     requestAnimationFrame(() => positionDockThumb(activeDockSlot()));
+    setTimeout(() => positionDockThumb(activeDockSlot()), 80);
   }
 
   function pageHead(eyebrow, title, sub, actionsHtml = '') {
@@ -1279,7 +1286,7 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
   function renderPage() {
     const m = $('#main');
     if (!m) return;
-    m.classList.remove('page-enter', 'page-enter-left', 'page-enter-right');
+    m.classList.remove('page-exit-left', 'page-exit-right', 'page-enter', 'page-enter-left', 'page-enter-right');
     if (page === 'dashboard') m.innerHTML = dashboardPage();
     else if (page === 'quotes') m.innerHTML = quotesPage();
     else if (page === 'clients') m.innerHTML = clientsPage();
@@ -1287,9 +1294,12 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
     else if (page === 'designer') m.innerHTML = designerPage();
     else if (page === 'settings') m.innerHTML = settingsPage();
     void m.offsetWidth;
-    m.classList.add(pageAnimDir === 'left' ? 'page-enter-left' : pageAnimDir === 'right' ? 'page-enter-right' : 'page-enter');
+    const cls = pageAnimDir === 'left' ? 'page-enter-left' : pageAnimDir === 'right' ? 'page-enter-right' : 'page-enter';
+    m.classList.add(cls);
     pageAnimDir = '';
+    setTimeout(() => m.classList.remove('page-enter', 'page-enter-left', 'page-enter-right'), 360);
     bindPage();
+    requestAnimationFrame(() => positionDockThumb(activeDockSlot()));
   }
 
   /* =========================================================================

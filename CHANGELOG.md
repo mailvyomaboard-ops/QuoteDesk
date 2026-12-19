@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.6.0 — 2026-12-19
+
+### Fixed Mobile Dock Pinning, Thumb Geometry & Left-of-Home Page Order
+- **Pinned Mobile Dock Strictly to Viewport**: Moved `.mobile-dock-wrap` outside `.app-shell` directly under `#app`, removed `overflow-x: hidden` from `body` (scoped to `.content-col` as `overflow-x: clip`), removed persistent `will-change` on `.main`, and centered `.mobile-dock-inner` cleanly — verified 0px drift across 815px scroll on Settings.
+- **Pixel-Perfect Active Thumb Alignment**: `positionDockThumb()` now measures actual button `offsetLeft` & `offsetWidth` directly so the highlight pill centers exactly over **More**, **Home**, or **Settings** at every width.
+- **Left-of-Home Page Ordering**: Reordered `PAGE_ORDER` to `['designer', 'products', 'clients', 'quotes', 'dashboard', 'settings']` so the top-most **More** drop-up item (**Form Designer**) is leftmost, stepping right through **Catalogue** → **Clients** → **Quotations** → **Home** → **Settings**.
+- Fixed `.card-head` wrapping on narrow mobile widths so buttons like **+ Add account** inside Settings never clip.
+- Bumped PWA service worker cache to `quotedesk-shell-v17`.
+
 ## 2.5.0 — 2026-12-19
 
 ### Sleeker Ease-In-Out Page Slides & Mobile Nav Bar Finger Scrubbing

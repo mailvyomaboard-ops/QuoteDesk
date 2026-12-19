@@ -2153,7 +2153,7 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
 
       <div class="accordion" id="accBackup">
         <button type="button" class="acc-head" data-settings-acc>
-          <span class="acc-title">${ic('download')}Data Backup, Restore & App Install</span>
+          <span class="acc-title">${ic('download')}Data Backup & Restore</span>
           <span class="acc-chev">${ic('chevDown', 'ic-sm')}</span>
         </button>
         <div class="acc-collapse"><div class="acc-inner"><div class="acc-body">
@@ -2162,7 +2162,6 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
             <button type="button" class="btn" id="backup">${ic('download', 'ic-sm')}<span>Download JSON backup</span></button>
             <label class="btn" for="restoreFile">${ic('upload', 'ic-sm')}<span>Restore backup</span></label>
             <input id="restoreFile" type="file" accept="application/json,.json" class="hide">
-            <button type="button" class="btn btn-soft" id="installApp">${ic('smartphone', 'ic-sm')}<span>Install app</span></button>
           </div>
         </div></div></div>
       </div>
@@ -3802,7 +3801,6 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
         };
       });
       on('backup', backup);
-      on('installApp', install);
       on('toggleTokenVis', () => {
         const inp = $('#apiToken');
         const btn = $('#toggleTokenVis');
@@ -4079,15 +4077,6 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
     };
     if (btn) await runButtonState(btn, doSync, 'Synced!', 700);
     else await doSync();
-  }
-
-  function install() {
-    if (window.deferredPrompt) {
-      window.deferredPrompt.prompt();
-      window.deferredPrompt = null;
-    } else {
-      toast('Use your browser menu → “Install app” or “Add to Home Screen”.', 'info', 4000);
-    }
   }
 
   /* =========================================================================
@@ -4702,10 +4691,6 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
   window.addEventListener('offline', () => {
     updateNetStatus();
     toast('Offline mode — changes saved locally', 'warn');
-  });
-  window.addEventListener('beforeinstallprompt', (e) => {
-    e.preventDefault();
-    window.deferredPrompt = e;
   });
 
   if ('serviceWorker' in navigator) {

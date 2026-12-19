@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.6.2 — 2026-12-19
+
+- Removed the **Install app** button and unused `install()` handler from **Settings** (renamed section to **Data Backup & Restore**). Users install directly via browser menu (`Install app` / `Add to Home Screen`).
+- Bumped PWA service worker cache to `quotedesk-shell-v19`.
+
 ## 2.6.1 — 2026-12-19
 
 ### Full Android/iOS PWA Installability Icons

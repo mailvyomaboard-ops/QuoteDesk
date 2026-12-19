@@ -1038,12 +1038,81 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
   }
 
   let pageAnimDir = '';
+  let navTransitioning = false;
   function navigateTo(nextPage, dir = '') {
-    if (!PAGE_ORDER.includes(nextPage)) return;
-    pageAnimDir = dir;
+    if (!PAGE_ORDER.includes(nextPage) || navTransitioning) return;
+    if (nextPage === page) return;
+    const oldIdx = PAGE_ORDER.indexOf(page);
+    const newIdx = PAGE_ORDER.indexOf(nextPage);
+    const resolvedDir = dir || (newIdx > oldIdx ? 'left' : 'right');
+    const mainEl = $('#main');
+    if (mainEl && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      navTransitioning = true;
+      mainEl.classList.remove('page-enter', 'page-enter-left', 'page-enter-right');
+      mainEl.classList.add(resolvedDir === 'left' ? 'page-exit-left' : 'page-exit-right');
+      setTimeout(() => {
+        pageAnimDir = resolvedDir;
+        page = nextPage;
+        navTransitioning = false;
+        window.scrollTo({ top: 0, behavior: 'instant' });
+        refreshDockAndNav();
+        renderPage();
+      }, 115);
+      return;
+    }
+    pageAnimDir = resolvedDir;
     page = nextPage;
     window.scrollTo({ top: 0, behavior: 'instant' });
     render();
+  }
+
+  function activeDockSlot() {
+    if (['quotes', 'clients', 'products', 'designer'].includes(page)) return 0;
+    if (page === 'settings') return 2;
+    return 1;
+  }
+
+  function positionDockThumb(slotIdx, dragOffsetPx = null) {
+    const thumb = $('.mnav-thumb');
+    const pill = $('.mobile-dock-pill');
+    if (!thumb || !pill) return;
+    const rect = pill.getBoundingClientRect();
+    const usableW = Math.max(0, rect.width - 12);
+    const slotW = (usableW - 4) / 3;
+    const targetX =
+      dragOffsetPx !== null
+        ? Math.max(0, Math.min(usableW - slotW, dragOffsetPx))
+        : slotIdx * (slotW + 2);
+    thumb.style.transform = `translate3d(${targetX}px, 0, 0)`;
+  }
+
+  function refreshDockAndNav() {
+    const items = navItems();
+    const inMore = ['quotes', 'clients', 'products', 'designer'].includes(page);
+    const crumb = $('.topbar-crumb strong');
+    if (crumb) crumb.textContent = pageMeta(page);
+    const tnq = $('#topNewQuote');
+    if (tnq) tnq.style.display = page !== 'dashboard' ? '' : 'none';
+    $$('.nav-item').forEach((btn) => {
+      const item = items.find((n) => n.id === btn.dataset.page);
+      if (!item) return;
+      const oldBadge = btn.querySelector('.nav-badge');
+      if (item.badge) {
+        if (oldBadge) oldBadge.textContent = item.badge;
+        else btn.insertAdjacentHTML('beforeend', `<span class="nav-badge">${item.badge}</span>`);
+      } else if (oldBadge) oldBadge.remove();
+      const active = page === item.id;
+      btn.classList.toggle('active', active);
+      if (active) btn.setAttribute('aria-current', 'page');
+      else btn.removeAttribute('aria-current');
+    });
+    const btns = $$('.mobile-dock-pill .mnav-btn');
+    if (btns.length === 3) {
+      btns[0].classList.toggle('active', inMore);
+      btns[1].classList.toggle('active', page === 'dashboard');
+      btns[2].classList.toggle('active', page === 'settings');
+    }
+    positionDockThumb(activeDockSlot());
   }
 
   function refreshShellDataOnly() {
@@ -1155,7 +1224,8 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
       </div>
 
       <div class="mobile-dock-wrap" aria-label="Mobile navigation">
-        <nav class="mobile-dock-pill">
+        <nav class="mobile-dock-pill" id="mobileDockPill">
+          <div class="mnav-thumb" aria-hidden="true"></div>
           <button type="button" class="mnav-btn ${inMore ? 'active' : ''}" id="mnavMoreBtn" aria-haspopup="menu" aria-expanded="false">
             ${ic('more')}<span>More</span>
           </button>
@@ -1190,7 +1260,9 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
     const cmdBtn = $('#openCmdPalette');
     if (cmdBtn) cmdBtn.onclick = openCommandPalette;
     bindSwipeGestures();
+    bindNavDockScrub();
     renderPage();
+    requestAnimationFrame(() => positionDockThumb(activeDockSlot()));
   }
 
   function pageHead(eyebrow, title, sub, actionsHtml = '') {
@@ -4300,6 +4372,92 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
         }
       }, { passive: true });
     });
+  }
+
+  let dockScrubCleanup = null;
+  function bindNavDockScrub() {
+    if (dockScrubCleanup) {
+      dockScrubCleanup();
+      dockScrubCleanup = null;
+    }
+    const pill = $('#mobileDockPill');
+    if (!pill) return;
+    const thumb = pill.querySelector('.mnav-thumb');
+    const btns = $$('.mnav-btn', pill);
+    let dragging = false;
+    let moved = false;
+    let startX = 0;
+    let hoverSlot = activeDockSlot();
+
+    const slotAtClientX = (clientX) => {
+      const r = pill.getBoundingClientRect();
+      const rel = Math.max(0, Math.min(r.width - 12, clientX - r.left - 6));
+      const slotW = (r.width - 12) / 3;
+      const idx = Math.max(0, Math.min(2, Math.floor(rel / slotW)));
+      const thumbW = (r.width - 16) / 3;
+      return { idx, x: Math.max(0, Math.min(r.width - 12 - thumbW, rel - thumbW / 2)) };
+    };
+
+    const onDown = (e) => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      dragging = true;
+      moved = false;
+      startX = e.clientX;
+      hoverSlot = activeDockSlot();
+    };
+    const onMove = (e) => {
+      if (!dragging) return;
+      if (Math.abs(e.clientX - startX) > 7) {
+        moved = true;
+        thumb?.classList.add('dragging');
+      }
+      if (!moved) return;
+      const { idx, x } = slotAtClientX(e.clientX);
+      hoverSlot = idx;
+      positionDockThumb(idx, x);
+      btns.forEach((b, i) => b.classList.toggle('hover-slot', i === idx));
+    };
+    const onUp = () => {
+      if (!dragging) return;
+      dragging = false;
+      thumb?.classList.remove('dragging');
+      btns.forEach((b) => b.classList.remove('hover-slot'));
+      if (!moved) return;
+      pill.dataset.justDragged = '1';
+      setTimeout(() => { delete pill.dataset.justDragged; }, 220);
+      if (hoverSlot === 0) {
+        positionDockThumb(0);
+        toggleMoreDropup($('#mnavMoreBtn'));
+      } else if (hoverSlot === 1) {
+        closeMoreDropup();
+        positionDockThumb(1);
+        navigateTo('dashboard');
+      } else if (hoverSlot === 2) {
+        closeMoreDropup();
+        positionDockThumb(2);
+        navigateTo('settings');
+      }
+    };
+    const onResize = () => positionDockThumb(activeDockSlot());
+
+    pill.addEventListener('pointerdown', onDown);
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+    window.addEventListener('resize', onResize);
+    pill.addEventListener('click', (e) => {
+      if (pill.dataset.justDragged === '1') {
+        e.stopPropagation();
+        e.preventDefault();
+      }
+    }, true);
+
+    dockScrubCleanup = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      window.removeEventListener('resize', onResize);
+    };
   }
 
   let gesturesBound = false;

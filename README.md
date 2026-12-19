@@ -1,4 +1,4 @@
-# QuoteDesk v2.4
+# QuoteDesk v2.5
 
 A polished, offline-first quotation management Progressive Web App (PWA) for **Alliance** and **Green Gallery**, backed by an optional hardened Node.js + Express + SQLite API.
 
@@ -11,7 +11,7 @@ A polished, offline-first quotation management Progressive Web App (PWA) for **A
 - **Quotations History** with status filter tabs + live counts, search, sorting, combined value summary strip, inline status updates, desktop context menus, mobile bottom action sheets, duplicate, hold-to-delete confirmation, and formula-safe CSV export.
 - **Clients & Product Catalogue** with monogram badges, GST rate filter, client quote counts & lifetime values, quick "New quote for client", Alliance product thumbnail uploads (compressed raster JPEG), and mobile-friendly card layouts.
 - **Custom Form Designer** with animated toggle switches, conditional dropdown options, reordering, and real-time live form preview.
-- **Backup, Restore & PWA**: JSON backup/restore (with hold-to-confirm overwrite guard), installable offline PWA shell (`quotedesk-shell-v15`), and quiet offline detection banner.
+- **Backup, Restore & PWA**: JSON backup/restore (with hold-to-confirm overwrite guard), installable offline PWA shell (`quotedesk-shell-v16`), and quiet offline detection banner.
 - **Hardened Optional Cloud API** (`server/index.js`): Node.js + Express + SQLite (`better-sqlite3` `^12.9.0`, WAL mode) with SHA-256 constant-time bearer auth, rate limiting & brute-force lockout, strict ID validation, atomic daily quote numbering (`POST /api/:company/next-number`), company-scoped storage keys, audit logs (`GET /api/audit/:company`), and Helmet CSP.
 
 ## Run Locally

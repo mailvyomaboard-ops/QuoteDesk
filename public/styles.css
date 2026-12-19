@@ -531,7 +531,7 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: non
 .ws-pill-btn.active { color: #ffffff; letter-spacing: -0.005em; }
 [data-theme="green-gallery"] .ws-pill-btn.active { color: var(--metal-hi); }
 
-/* Smooth Directional Page Transitions */
+/* Smooth Velvety Ease-In-Out Page Transitions */
 .main {
   width: 100%;
   max-width: 1220px;
@@ -539,10 +539,14 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: non
   padding: 28px clamp(16px, 3vw, 40px) 84px;
   min-width: 0;
   touch-action: pan-y;
+  will-change: transform, opacity;
+  transition: opacity 120ms cubic-bezier(0.4, 0, 1, 1), transform 120ms cubic-bezier(0.4, 0, 1, 1);
 }
-.main.page-enter { animation: pageSlideUp 280ms cubic-bezier(0.22, 1, 0.36, 1); }
-.main.page-enter-left { animation: pageSlideLeft 280ms cubic-bezier(0.22, 1, 0.36, 1); }
-.main.page-enter-right { animation: pageSlideRight 280ms cubic-bezier(0.22, 1, 0.36, 1); }
+.main.page-exit-left { opacity: 0; transform: translate3d(-18px, 0, 0); }
+.main.page-exit-right { opacity: 0; transform: translate3d(18px, 0, 0); }
+.main.page-enter { animation: pageSlideUp 320ms cubic-bezier(0.4, 0, 0.2, 1) both; }
+.main.page-enter-left { animation: pageSlideLeft 330ms cubic-bezier(0.4, 0, 0.2, 1) both; }
+.main.page-enter-right { animation: pageSlideRight 330ms cubic-bezier(0.4, 0, 0.2, 1) both; }
 
 /* =========================================================================
    Page Headers & Deliberate Typography
@@ -1635,9 +1639,18 @@ table.data-table tbody tr.clickable:hover { background: var(--surface-2); }
    Modern Sleek Animations (GPU-accelerated)
    ========================================================================= */
 @keyframes appReveal { from { opacity: 0; } to { opacity: 1; } }
-@keyframes pageSlideUp { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
-@keyframes pageSlideLeft { from { opacity: 0; transform: translateX(22px); } to { opacity: 1; transform: translateX(0); } }
-@keyframes pageSlideRight { from { opacity: 0; transform: translateX(-22px); } to { opacity: 1; transform: translateX(0); } }
+@keyframes pageSlideUp {
+  0% { opacity: 0; transform: translate3d(0, 12px, 0); }
+  100% { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+@keyframes pageSlideLeft {
+  0% { opacity: 0; transform: translate3d(30px, 0, 0); }
+  100% { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+@keyframes pageSlideRight {
+  0% { opacity: 0; transform: translate3d(-30px, 0, 0); }
+  100% { opacity: 1; transform: translate3d(0, 0, 0); }
+}
 @keyframes pillRise {
   from { opacity: 0; transform: translateY(18px) scale(0.86); }
   to { opacity: 1; transform: translateY(0) scale(1); }
@@ -1717,6 +1730,7 @@ table.data-table tbody tr.clickable:hover { background: var(--surface-2); }
     transform: translateY(18px);
   }
   .mobile-dock-pill {
+    position: relative;
     pointer-events: auto;
     flex: 1;
     max-width: 310px;
@@ -1731,17 +1745,42 @@ table.data-table tbody tr.clickable:hover { background: var(--surface-2); }
     border-radius: var(--r-pill);
     box-shadow: 0 12px 32px rgba(11, 20, 38, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.9);
     padding: 5px 6px;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    isolation: isolate;
+  }
+  .mnav-thumb {
+    position: absolute;
+    top: 5px;
+    bottom: 5px;
+    left: 6px;
+    width: calc((100% - 12px - 4px) / 3);
+    border-radius: var(--r-pill);
+    background: var(--brand-soft);
+    border: 1px solid var(--brand-border);
+    transform: translate3d(0, 0, 0);
+    transition: transform 280ms cubic-bezier(0.4, 0, 0.2, 1), opacity 180ms ease;
+    pointer-events: none;
+    z-index: 0;
+    will-change: transform;
+  }
+  .mnav-thumb.dragging {
+    transition: none;
+    background: var(--brand-soft-2);
   }
   .mnav-btn {
+    position: relative;
+    z-index: 1;
     border: 0; background: transparent; color: var(--muted);
     padding: 7px 6px; border-radius: var(--r-pill);
     display: flex; flex-direction: column; align-items: center; gap: 2px;
     font-size: 10.5px; font-weight: 500;
-    transition: color 180ms ease, background-color 200ms cubic-bezier(0.22, 1, 0.36, 1), transform 140ms ease;
+    transition: color 200ms cubic-bezier(0.4, 0, 0.2, 1), transform 140ms ease;
   }
   .mnav-btn:active { transform: scale(0.93); }
   .mnav-btn .ic { width: 18px; height: 18px; }
-  .mnav-btn.active { color: var(--brand-deep); background: var(--brand-soft); font-weight: 600; }
+  .mnav-btn.active, .mnav-btn.hover-slot { color: var(--brand-deep); font-weight: 600; }
   .mnav-fab-out {
     pointer-events: auto;
     width: 54px;

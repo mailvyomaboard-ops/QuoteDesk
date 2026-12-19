@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.5.0 — 2026-12-19
+
+### Sleeker Ease-In-Out Page Slides & Mobile Nav Bar Finger Scrubbing
+- **Sleeker Ease-In-Out Page Transitions**: Upgraded `.main` page navigation to a smooth directional exit-then-enter slide (`translate3d` + `opacity`) using `cubic-bezier(0.4, 0, 0.2, 1)` (`330ms` enter / `115ms` ease-in exit), automatically resolving direction from `PAGE_ORDER`.
+- **Finger-Slide Scrubbing on Mobile Dock Pill**: Added a live GPU-tracked `.mnav-thumb` highlight pill inside `[More | Home | Settings]`. Sliding a finger left/right across the nav bar scrubs the thumb 1:1, highlights each slot underneath, and switches to **Home**, **Settings**, or pops up the staggered **More** pill stack on release (with clean listener cleanup to prevent leaks).
+- Bumped PWA service worker cache to `quotedesk-shell-v16`.
+
 ## 2.4.0 — 2026-12-19
 
 ### Multiple Bank Accounts, Sliding Pill Fix, Payment Terms & CSV Minimums

@@ -53,8 +53,10 @@
   const API_URL_KEY = 'quotedesk-api-url';
   const AUTO_SYNC_KEY = 'quotedesk-auto-sync';
   const SYNC_KEY = 'quotedesk-last-sync';
-  const STATUSES = ['Draft', 'Sent', 'Accepted', 'Rejected', 'Expired'];
+  const STATUSES = ['Pending', 'Sent', 'Accepted', 'Rejected', 'Expired'];
   const COMPANIES = ['alliance', 'green-gallery'];
+  const PAGE_ORDER = ['dashboard', 'quotes', 'clients', 'products', 'designer', 'settings'];
+  const normalizeStatus = (s) => (!s || s === 'Draft' ? 'Pending' : STATUSES.includes(s) ? s : 'Pending');
 
   function apiBaseUrl() {
     const raw = String(localStorage.getItem(API_URL_KEY) || '').trim().replace(/\/+$/, '');
@@ -79,7 +81,7 @@
   }
 
   function dueMeta(q) {
-    if (!q?.due || !['Draft', 'Sent'].includes(q.status)) return '';
+    if (!q?.due || !['Pending', 'Sent'].includes(normalizeStatus(q.status))) return '';
     const todayStr = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
     const diffDays = Math.round((new Date(q.due + 'T00:00:00') - new Date(todayStr + 'T00:00:00')) / 86400000);
     if (diffDays < 0) return `<span class="due-tag overdue">Overdue ${Math.abs(diffDays)}d</span>`;
@@ -304,7 +306,7 @@
       d.counter = d.counter && typeof d.counter === 'object' ? d.counter : {};
       d.clients = Array.isArray(d.clients) ? d.clients : [];
       d.products = Array.isArray(d.products) ? d.products : [];
-      d.quotes = Array.isArray(d.quotes) ? d.quotes : [];
+      d.quotes = Array.isArray(d.quotes) ? d.quotes.map((q) => ({ ...q, status: normalizeStatus(q.status) })) : [];
       d.params = cleanParams(d.params);
       for (const co of COMPANIES) {
         d.companies[co] = { ...base.companies[co], ...(d.companies[co] || {}) };
@@ -582,6 +584,19 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
       wrap.onclick = (e) => {
         if (e.target === wrap) closeMenus();
       };
+      // Swipe-down-to-dismiss gesture on mobile bottom sheet.
+      const sheetEl = wrap.querySelector('.action-sheet');
+      let sy = 0;
+      let dy = 0;
+      sheetEl.addEventListener('touchstart', (e) => { sy = e.touches[0].clientY; dy = 0; }, { passive: true });
+      sheetEl.addEventListener('touchmove', (e) => {
+        dy = e.touches[0].clientY - sy;
+        if (dy > 0) sheetEl.style.transform = `translateY(${dy}px)`;
+      }, { passive: true });
+      sheetEl.addEventListener('touchend', () => {
+        if (dy > 75) closeMenus();
+        else sheetEl.style.transform = '';
+      }, { passive: true });
       return;
     }
 
@@ -902,18 +917,31 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
     toast(`${companyData().name} workspace`);
   }
 
-  let moreDropupEl = null;
+  let moreDropupStack = null;
+  let moreBackdropEl = null;
+
   function closeMoreDropup() {
-    if (moreDropupEl) {
-      moreDropupEl.remove();
-      moreDropupEl = null;
-    }
+    if (!moreDropupStack) return;
+    const stack = moreDropupStack;
+    const back = moreBackdropEl;
+    moreDropupStack = null;
+    moreBackdropEl = null;
     const moreBtn = $('#mnavMoreBtn');
     if (moreBtn) moreBtn.setAttribute('aria-expanded', 'false');
+    const pills = $$('.more-pill', stack);
+    pills.forEach((pill, i) => {
+      pill.style.animationDelay = `${(pills.length - 1 - i) * 28}ms`;
+      pill.classList.add('closing');
+    });
+    if (back) back.style.opacity = '0';
+    setTimeout(() => {
+      stack.remove();
+      back?.remove();
+    }, 240);
   }
 
   function toggleMoreDropup(anchorBtn) {
-    if (moreDropupEl) {
+    if (moreDropupStack) {
       closeMoreDropup();
       return;
     }
@@ -922,30 +950,47 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
     const qCnt = db.quotes.filter((q) => q.company === company).length;
     const cCnt = db.clients.filter((x) => x.company === company).length;
     const pCnt = db.products.filter((x) => x.company === company).length;
-    const menu = document.createElement('div');
-    menu.className = 'more-dropup';
-    menu.setAttribute('role', 'menu');
-    menu.innerHTML = `
-      <button type="button" class="more-dropup-item ${page === 'quotes' ? 'active' : ''}" data-du-page="quotes">${ic('file', 'ic-sm')}<span>Quotations</span>${qCnt ? `<span class="more-dropup-badge">${qCnt}</span>` : ''}</button>
-      <button type="button" class="more-dropup-item ${page === 'clients' ? 'active' : ''}" data-du-page="clients">${ic('users', 'ic-sm')}<span>Clients</span>${cCnt ? `<span class="more-dropup-badge">${cCnt}</span>` : ''}</button>
-      <button type="button" class="more-dropup-item ${page === 'products' ? 'active' : ''}" data-du-page="products">${ic('box', 'ic-sm')}<span>Catalogue</span>${pCnt ? `<span class="more-dropup-badge">${pCnt}</span>` : ''}</button>
-      <button type="button" class="more-dropup-item ${page === 'designer' ? 'active' : ''}" data-du-page="designer">${ic('sliders', 'ic-sm')}<span>Form Designer</span></button>
-      <div class="more-dropup-sep"></div>
-      <button type="button" class="more-dropup-item" data-du-cmd>${ic('search', 'ic-sm')}<span>Quick Search</span></button>
-    `;
-    document.body.append(menu);
-    moreDropupEl = menu;
+
+    const back = document.createElement('div');
+    back.className = 'more-backdrop';
+    back.onclick = closeMoreDropup;
+
+    const stack = document.createElement('div');
+    stack.className = 'more-dropup-stack';
+    stack.setAttribute('role', 'menu');
+
+    // column-reverse stacks index 0 right above the More button, rising upward one by one!
+    const items = [
+      { page: 'quotes', icon: 'file', label: 'Quotations', cnt: qCnt },
+      { page: 'clients', icon: 'users', label: 'Clients', cnt: cCnt },
+      { page: 'products', icon: 'box', label: 'Catalogue', cnt: pCnt },
+      { page: 'designer', icon: 'sliders', label: 'Form Designer', cnt: 0 },
+      { action: 'search', icon: 'search', label: 'Quick Search', cnt: 0 }
+    ];
+
+    stack.innerHTML = items
+      .map(
+        (it, idx) => `<button type="button" role="menuitem" class="more-pill ${it.page && page === it.page ? 'active' : ''}" style="animation-delay:${idx * 38}ms" ${it.page ? `data-du-page="${it.page}"` : 'data-du-cmd'}>
+          ${ic(it.icon, 'ic-sm')}
+          <span>${esc(it.label)}</span>
+          ${it.cnt ? `<span class="more-pill-cnt">${it.cnt}</span>` : ''}
+        </button>`
+      )
+      .join('');
+
+    document.body.append(back, stack);
+    moreDropupStack = stack;
+    moreBackdropEl = back;
     anchorBtn?.setAttribute('aria-expanded', 'true');
-    $$('[data-du-page]', menu).forEach((b) => {
+
+    $$('[data-du-page]', stack).forEach((b) => {
       b.onclick = (e) => {
         e.stopPropagation();
         closeMoreDropup();
-        page = b.dataset.duPage;
-        window.scrollTo({ top: 0, behavior: 'instant' });
-        render();
+        navigateTo(b.dataset.duPage);
       };
     });
-    const cmdDu = $('[data-du-cmd]', menu);
+    const cmdDu = $('[data-du-cmd]', stack);
     if (cmdDu) {
       cmdDu.onclick = (e) => {
         e.stopPropagation();
@@ -953,6 +998,15 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
         openCommandPalette();
       };
     }
+  }
+
+  let pageAnimDir = '';
+  function navigateTo(nextPage, dir = '') {
+    if (!PAGE_ORDER.includes(nextPage)) return;
+    pageAnimDir = dir;
+    page = nextPage;
+    window.scrollTo({ top: 0, behavior: 'instant' });
+    render();
   }
 
   function refreshShellDataOnly() {
@@ -1063,20 +1117,22 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
         <main class="main" id="main"></main>
       </div>
 
-      <nav class="mobile-nav" aria-label="Mobile navigation">
-        <button type="button" class="mnav-btn ${page === 'dashboard' ? 'active' : ''}" data-page="dashboard">
-          ${ic('home')}<span>Home</span>
-        </button>
-        <button type="button" class="mnav-fab" id="mobileNewFab" aria-label="New quotation">
+      <div class="mobile-dock-wrap" aria-label="Mobile navigation">
+        <nav class="mobile-dock-pill">
+          <button type="button" class="mnav-btn ${inMore ? 'active' : ''}" id="mnavMoreBtn" aria-haspopup="menu" aria-expanded="false">
+            ${ic('more')}<span>More</span>
+          </button>
+          <button type="button" class="mnav-btn ${page === 'dashboard' ? 'active' : ''}" data-page="dashboard">
+            ${ic('home')}<span>Home</span>
+          </button>
+          <button type="button" class="mnav-btn ${page === 'settings' ? 'active' : ''}" data-page="settings">
+            ${ic('settings')}<span>Settings</span>
+          </button>
+        </nav>
+        <button type="button" class="mnav-fab-out" id="mobileNewFab" aria-label="New quotation">
           ${ic('plus')}
         </button>
-        <button type="button" class="mnav-btn ${page === 'settings' ? 'active' : ''}" data-page="settings">
-          ${ic('settings')}<span>Settings</span>
-        </button>
-        <button type="button" class="mnav-btn ${inMore ? 'active' : ''}" id="mnavMoreBtn" aria-haspopup="menu" aria-expanded="false">
-          ${ic('more')}<span>More</span>
-        </button>
-      </nav>
+      </div>
     </div>`;
 
     $$('[data-switch-co]').forEach((b) => {
@@ -1085,9 +1141,7 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
     $$('[data-page]').forEach((b) => {
       b.onclick = () => {
         closeMoreDropup();
-        page = b.dataset.page;
-        window.scrollTo({ top: 0, behavior: 'instant' });
-        render();
+        navigateTo(b.dataset.page);
       };
     });
     const tnq = $('#topNewQuote');
@@ -1098,6 +1152,7 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
     if (moreBtn) moreBtn.onclick = (e) => { e.stopPropagation(); toggleMoreDropup(moreBtn); };
     const cmdBtn = $('#openCmdPalette');
     if (cmdBtn) cmdBtn.onclick = openCommandPalette;
+    bindSwipeGestures();
     renderPage();
   }
 
@@ -1115,7 +1170,7 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
   function renderPage() {
     const m = $('#main');
     if (!m) return;
-    m.classList.remove('page-enter');
+    m.classList.remove('page-enter', 'page-enter-left', 'page-enter-right');
     if (page === 'dashboard') m.innerHTML = dashboardPage();
     else if (page === 'quotes') m.innerHTML = quotesPage();
     else if (page === 'clients') m.innerHTML = clientsPage();
@@ -1123,7 +1178,8 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
     else if (page === 'designer') m.innerHTML = designerPage();
     else if (page === 'settings') m.innerHTML = settingsPage();
     void m.offsetWidth;
-    m.classList.add('page-enter');
+    m.classList.add(pageAnimDir === 'left' ? 'page-enter-left' : pageAnimDir === 'right' ? 'page-enter-right' : 'page-enter');
+    pageAnimDir = '';
     bindPage();
   }
 
@@ -1160,7 +1216,7 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
     const totalVal = qs.reduce((s, q) => s + (Number(q.total) || 0), 0);
     const accepted = qs.filter((q) => q.status === 'Accepted');
     const acceptedVal = accepted.reduce((s, q) => s + (Number(q.total) || 0), 0);
-    const pending = qs.filter((q) => q.status === 'Draft' || q.status === 'Sent');
+    const pending = qs.filter((q) => ['Pending', 'Sent'].includes(normalizeStatus(q.status)));
     const pendingVal = pending.reduce((s, q) => s + (Number(q.total) || 0), 0);
     const overdueCount = pending.filter((q) => {
       if (!q.due) return false;
@@ -1173,20 +1229,11 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
 
     const hr = new Date().getHours();
     const greet = hr < 12 ? 'Good morning' : hr < 17 ? 'Good afternoon' : 'Good evening';
-    const recent = [...qs].sort((a, b) => String(b.created || '').localeCompare(String(a.created || ''))).slice(0, 6);
-    const activity = [...qs]
-      .map((q) => ({ q, at: q.updated || q.created || '' }))
-      .sort((a, b) => String(b.at).localeCompare(String(a.at)))
-      .slice(0, 5);
+    const recent = [...qs].sort((a, b) => String(b.created || '').localeCompare(String(a.created || ''))).slice(0, 5);
     const trend = buildTrendBuckets(qs);
 
-    const missingSetup = [];
-    if (!co.address?.trim()) missingSetup.push('business address');
-    if (!co.gstin?.trim()) missingSetup.push('GSTIN');
-    if (!co.account?.trim()) missingSetup.push('bank details');
-
     const dist = STATUSES.map((st) => {
-      const list = qs.filter((q) => q.status === st);
+      const list = qs.filter((q) => normalizeStatus(q.status) === st);
       return {
         status: st,
         count: list.length,
@@ -1198,18 +1245,9 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
     return `${pageHead(
       'Overview',
       greet,
-      `${co.name} quotation workspace · ${co.state || 'India'}`,
+      `${co.name} · ${co.state || 'India'}`,
       `<button type="button" class="btn btn-primary" id="newQuote">${ic('plus', 'ic-sm')}<span>New quotation</span></button>`
     )}
-
-    ${
-      missingSetup.length
-        ? `<div class="readiness-bar">
-            <div class="readiness-left">${ic('alert', 'ic-sm')}<span>Complete your <strong>${esc(co.name)}</strong> profile: add ${esc(missingSetup.join(', '))} so printed quotations look ready to send.</span></div>
-            <button type="button" class="btn btn-sm" id="jumpSettings">Open Settings</button>
-          </div>`
-        : ''
-    }
 
     <div class="kpi-strip">
       <div class="kpi-cell anchor">
@@ -1223,12 +1261,12 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
       <div class="kpi-cell">
         <div class="kpi-label"><span>Quotes Issued</span></div>
         <div class="kpi-num">${qs.length}</div>
-        <div class="kpi-sub">Avg. ${moneyCompact(avgVal)} / quote</div>
+        <div class="kpi-sub">Avg. ${moneyCompact(avgVal)}</div>
       </div>
       <div class="kpi-cell">
         <div class="kpi-label"><span>Accepted</span></div>
         <div class="kpi-num">${accepted.length}</div>
-        <div class="kpi-sub">${winRate}% conversion · ${moneyCompact(acceptedVal)}</div>
+        <div class="kpi-sub">${winRate}% · ${moneyCompact(acceptedVal)}</div>
       </div>
       <div class="kpi-cell">
         <div class="kpi-label"><span>Pending</span></div>
@@ -1240,63 +1278,61 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
     <div class="dash-grid">
       <section class="card card-flush">
         <div class="card-head">
-          <div>
-            <h3>Recent Quotations</h3>
-            <div class="card-head-sub">Latest activity for ${esc(co.name)}</div>
-          </div>
-          <button type="button" class="btn btn-sm btn-soft" id="viewAll"><span>View all</span>${ic('chevRight', 'ic-sm')}</button>
+          <h3>Recent Quotations</h3>
+          <button type="button" class="btn btn-sm btn-ghost" id="viewAll"><span>View all</span>${ic('chevRight', 'ic-sm')}</button>
         </div>
         ${
           recent.length
             ? `<div class="desktop-table-wrap table-wrap">
                 <table class="data-table">
-                  <thead><tr><th>Quote</th><th>Client</th><th>Date</th><th class="num">Amount</th><th>Status</th><th></th></tr></thead>
+                  <thead><tr><th>Quote</th><th>Client</th><th class="num">Amount</th><th>Status</th><th></th></tr></thead>
                   <tbody>
                     ${recent
-                      .map(
-                        (q) => `<tr class="clickable" data-preview="${esc(q.id)}">
-                          <td style="white-space:nowrap"><div class="cell-primary tnum">${esc(q.id)}</div>${q.subject ? `<div class="cell-sub" style="max-width:210px">${esc(q.subject)}</div>` : ''}</td>
+                      .map((q) => {
+                        const st = normalizeStatus(q.status);
+                        return `<tr class="clickable" data-preview="${esc(q.id)}">
+                          <td style="white-space:nowrap"><div class="cell-primary tnum">${esc(q.id)}</div><div class="cell-sub tnum">${fmtDate(q.created)}</div></td>
                           <td style="min-width:135px"><div class="cell-primary">${esc(q.clientCompany || q.clientName || '—')}</div>${dueMeta(q)}</td>
-                          <td class="tnum" style="white-space:nowrap">${fmtDate(q.created)}</td>
                           <td class="num" style="white-space:nowrap"><strong>${money(q.total)}</strong></td>
-                          <td><span class="pill ${esc(q.status)}">${esc(q.status)}</span></td>
-                          <td><div class="row-actions">
-                            <button type="button" class="btn btn-icon sm btn-ghost" title="Edit" data-editquote="${esc(q.id)}">${ic('edit', 'ic-sm')}</button>
-                            <button type="button" class="btn btn-icon sm btn-ghost" title="Actions" data-qmenu="${esc(q.id)}">${ic('more', 'ic-sm')}</button>
-                          </div></td>
-                        </tr>`
-                      )
+                          <td><span class="pill ${esc(st)}">${esc(st)}</span></td>
+                          <td><button type="button" class="btn btn-icon sm btn-ghost" title="Actions" data-qmenu="${esc(q.id)}">${ic('more', 'ic-sm')}</button></td>
+                        </tr>`;
+                      })
                       .join('')}
                   </tbody>
                 </table>
               </div>
               <div class="m-cards">
                 ${recent
-                  .map(
-                    (q) => `<div class="m-card" data-preview="${esc(q.id)}">
-                      <div class="m-card-top">
-                        <div>
-                          <div class="m-card-title">${esc(q.clientCompany || q.clientName || '—')}</div>
-                          <div class="m-card-sub tnum">${esc(q.id)} · ${fmtDate(q.created)}</div>
-                          ${dueMeta(q)}
-                        </div>
-                        <span class="pill ${esc(q.status)}">${esc(q.status)}</span>
+                  .map((q) => {
+                    const st = normalizeStatus(q.status);
+                    return `<div class="swipe-wrap">
+                      <div class="swipe-actions">
+                        <button type="button" class="swipe-act-btn edit" data-editquote="${esc(q.id)}">${ic('edit', 'ic-sm')}<span>Edit</span></button>
+                        <button type="button" class="swipe-act-btn del" data-delquote="${esc(q.id)}">${ic('trash', 'ic-sm')}<span>Delete</span></button>
                       </div>
-                      <div class="m-card-meta">
-                        <span class="m-card-amt">${money(q.total)}</span>
-                        <div class="actions">
-                          <button type="button" class="btn btn-sm" data-editquote="${esc(q.id)}">${ic('edit', 'ic-sm')}Edit</button>
-                          <button type="button" class="btn btn-icon sm" data-qmenu="${esc(q.id)}" aria-label="More actions">${ic('more', 'ic-sm')}</button>
+                      <div class="m-card swipe-card" data-preview="${esc(q.id)}">
+                        <div class="m-card-top">
+                          <div>
+                            <div class="m-card-title">${esc(q.clientCompany || q.clientName || '—')}</div>
+                            <div class="m-card-sub tnum">${esc(q.id)} · ${fmtDate(q.created)}</div>
+                            ${dueMeta(q)}
+                          </div>
+                          <span class="pill ${esc(st)}">${esc(st)}</span>
+                        </div>
+                        <div class="m-card-meta">
+                          <span class="m-card-amt">${money(q.total)}</span>
+                          <button type="button" class="btn btn-icon sm btn-ghost" data-qmenu="${esc(q.id)}" aria-label="More actions">${ic('more', 'ic-sm')}</button>
                         </div>
                       </div>
-                    </div>`
-                  )
+                    </div>`;
+                  })
                   .join('')}
               </div>`
             : `<div class="empty-state">
                 <div class="empty-ic">${ic('file', 'ic-lg')}</div>
                 <h3>No quotations yet</h3>
-                <p>Create your first ${esc(co.name)} quotation to track revenue, pipeline status, and client activity.</p>
+                <p>Create your first ${esc(co.name)} quotation to begin.</p>
                 <button type="button" class="btn btn-primary btn-sm" id="emptyNewQuote">${ic('plus', 'ic-sm')}Create quotation</button>
               </div>`
         }
@@ -1304,10 +1340,7 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
 
       <section class="card">
         <div class="card-head">
-          <div>
-            <h3>Status Breakdown</h3>
-            <div class="card-head-sub">Click a status to filter quotations</div>
-          </div>
+          <h3>Status Overview</h3>
         </div>
         ${
           qs.length
@@ -1331,67 +1364,31 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
       </section>
     </div>
 
-    <div class="dash-lower">
-      <section class="card">
-        <div class="card-head">
-          <div>
-            <h3>6-Month Quotation Trend</h3>
-            <div class="card-head-sub">Live totals grouped by issue month for ${esc(co.name)}</div>
-          </div>
-          <span class="chip brand tnum">${moneyCompact(trend.buckets.reduce((s, b) => s + b.value, 0))}</span>
+    <section class="card" style="margin-top:16px">
+      <div class="card-head">
+        <div>
+          <h3>6-Month Trend</h3>
+          <div class="card-head-sub">Monthly quotation totals for ${esc(co.name)}</div>
         </div>
-        <div class="trend-bars" role="img" aria-label="Six month quotation value bar chart">
-          ${trend.buckets
-            .map((b) => {
-              const pct = trend.maxVal > 0 ? Math.max(b.value > 0 ? 12 : 4, Math.round((b.value / trend.maxVal) * 100)) : 4;
-              return `<div class="trend-col" title="${esc(b.label)}: ${b.count} quote(s) · ${money(b.value)}">
-                <span class="trend-val-lbl">${b.value > 0 ? moneyCompact(b.value) : '—'}</span>
-                <div class="trend-bar-wrap">
-                  <div class="trend-bar ${b.value > 0 ? 'has-val' : ''}" style="height:${pct}%"></div>
-                </div>
-              </div>`;
-            })
-            .join('')}
-        </div>
-        <div class="trend-months-row">
-          ${trend.buckets.map((b) => `<span class="trend-month-lbl">${esc(b.label)}</span>`).join('')}
-        </div>
-      </section>
-
-      <section class="card">
-        <div class="card-head">
-          <div>
-            <h3>Live Activity</h3>
-            <div class="card-head-sub">Updated in real time from saved quotes</div>
-          </div>
-        </div>
-        ${
-          activity.length
-            ? `<div class="activity-list">
-                ${activity
-                  .map(
-                    ({ q, at }) => `<div class="act-item" data-preview="${esc(q.id)}">
-                      <div style="min-width:0">
-                        <div class="act-title">${esc(q.id)} · ${esc(q.clientCompany || q.clientName || 'Client')}</div>
-                        <div class="act-meta">${esc(q.status)} · ${money(q.total)}</div>
-                      </div>
-                      <span class="act-time" data-rel="${esc(at)}">${relTime(at)}</span>
-                    </div>`
-                  )
-                  .join('')}
-              </div>`
-            : `<div class="empty-state" style="padding:26px 10px"><p>Activity will appear here live as you create, edit, and update quotations.</p></div>`
-        }
-      </section>
-    </div>
-
-    <div class="quick-ribbon">
-      <span class="quick-ribbon-lbl">Shortcuts</span>
-      <button type="button" class="btn btn-sm" id="newQuote2">${ic('plus', 'ic-sm')}<span>New quote</span></button>
-      <button type="button" class="btn btn-sm" id="addClient">${ic('users', 'ic-sm')}<span>Add client</span></button>
-      <button type="button" class="btn btn-sm" id="addProduct">${ic('box', 'ic-sm')}<span>Add item</span></button>
-      <button type="button" class="btn btn-sm" id="openDesigner">${ic('sliders', 'ic-sm')}<span>Form designer</span></button>
-    </div>`;
+        <span class="chip brand tnum">${moneyCompact(trend.buckets.reduce((s, b) => s + b.value, 0))}</span>
+      </div>
+      <div class="trend-bars" role="img" aria-label="Six month quotation value bar chart">
+        ${trend.buckets
+          .map((b) => {
+            const pct = trend.maxVal > 0 ? Math.max(b.value > 0 ? 12 : 4, Math.round((b.value / trend.maxVal) * 100)) : 4;
+            return `<div class="trend-col" title="${esc(b.label)}: ${b.count} quote(s) · ${money(b.value)}">
+              <span class="trend-val-lbl">${b.value > 0 ? moneyCompact(b.value) : '—'}</span>
+              <div class="trend-bar-wrap">
+                <div class="trend-bar ${b.value > 0 ? 'has-val' : ''}" style="height:${pct}%"></div>
+              </div>
+            </div>`;
+          })
+          .join('')}
+      </div>
+      <div class="trend-months-row">
+        ${trend.buckets.map((b) => `<span class="trend-month-lbl">${esc(b.label)}</span>`).join('')}
+      </div>
+    </section>`;
   }
 
   /* =========================================================================
@@ -1508,30 +1505,35 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
     </div>
     <div class="m-cards">
       ${qs
-        .map(
-          (q) => `<div class="m-card" data-preview="${esc(q.id)}">
-            <div class="m-card-top">
-              <div style="min-width:0">
-                <div class="m-card-title">${esc(q.clientCompany || q.clientName || '—')}</div>
-                <div class="m-card-sub tnum">${esc(q.id)}${q.subject ? ' · ' + esc(q.subject) : ''}</div>
+        .map((q) => {
+          const st = normalizeStatus(q.status);
+          return `<div class="swipe-wrap">
+            <div class="swipe-actions">
+              <button type="button" class="swipe-act-btn edit" data-editquote="${esc(q.id)}">${ic('edit', 'ic-sm')}<span>Edit</span></button>
+              <button type="button" class="swipe-act-btn del" data-delquote="${esc(q.id)}">${ic('trash', 'ic-sm')}<span>Delete</span></button>
+            </div>
+            <div class="m-card swipe-card" data-preview="${esc(q.id)}">
+              <div class="m-card-top">
+                <div style="min-width:0">
+                  <div class="m-card-title">${esc(q.clientCompany || q.clientName || '—')}</div>
+                  <div class="m-card-sub tnum">${esc(q.id)}${q.subject ? ' · ' + esc(q.subject) : ''}</div>
+                  ${dueMeta(q)}
+                </div>
+                <button type="button" class="btn btn-icon sm btn-ghost" data-qmenu="${esc(q.id)}" aria-label="Actions">${ic('more', 'ic-sm')}</button>
               </div>
-              <button type="button" class="btn btn-icon sm btn-ghost" data-qmenu="${esc(q.id)}" aria-label="Actions">${ic('more', 'ic-sm')}</button>
-            </div>
-            <div class="m-card-meta">
-              <span class="m-card-amt">${money(q.total)}</span>
-              <select class="status-sel ${esc(q.status)}" data-status-id="${esc(q.id)}" aria-label="Change status">
-                ${STATUSES.map((s) => `<option ${q.status === s ? 'selected' : ''}>${s}</option>`).join('')}
-              </select>
-            </div>
-            <div class="m-card-foot">
-              <span class="field-hint tnum">${fmtDate(q.created)}${q.due ? ' · Due ' + fmtDate(q.due) : ''}</span>
-              <div class="actions">
-                <button type="button" class="btn btn-sm" data-editquote="${esc(q.id)}">${ic('edit', 'ic-sm')}Edit</button>
+              <div class="m-card-meta">
+                <span class="m-card-amt">${money(q.total)}</span>
+                <select class="status-sel ${esc(st)}" data-status-id="${esc(q.id)}" aria-label="Change status">
+                  ${STATUSES.map((s) => `<option ${st === s ? 'selected' : ''}>${s}</option>`).join('')}
+                </select>
+              </div>
+              <div class="m-card-foot">
+                <span class="field-hint tnum">${fmtDate(q.created)}${q.due ? ' · Due ' + fmtDate(q.due) : ''}</span>
                 <button type="button" class="btn btn-sm btn-soft" data-preview-btn="${esc(q.id)}">Open</button>
               </div>
             </div>
-          </div>`
-        )
+          </div>`;
+        })
         .join('')}
     </div>`;
   }
@@ -1688,8 +1690,9 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
     return `${pageHead(
       'Catalogue',
       'Products & Parameters',
-      `Reusable items, rates, GST defaults${hasImg ? ', and product thumbnails' : ''} for ${companyData().name}.`,
-      `<button type="button" class="btn btn-primary" id="addProduct">${ic('plus', 'ic-sm')}<span>Add item</span></button>`
+      `Reusable items, rates and GST defaults for ${companyData().name}.`,
+      `<button type="button" class="btn" id="importItemsCsv">${ic('upload', 'ic-sm')}<span>Import CSV</span></button>
+       <button type="button" class="btn btn-primary" id="addProduct">${ic('plus', 'ic-sm')}<span>Add item</span></button>`
     )}
     <div class="toolbar">
       <div class="toolbar-group">
@@ -2006,54 +2009,59 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
         </div>
       </section>
 
-      <section class="card">
-        <div class="card-head">
-          <div class="acc-title">${ic('download')}<div><h3>Data Backup, Restore & App Install</h3><div class="card-head-sub">Export full JSON backups of both Alliance and Green Gallery</div></div></div>
-        </div>
-        <div class="actions">
-          <button type="button" class="btn" id="backup">${ic('download', 'ic-sm')}<span>Download JSON backup</span></button>
-          <label class="btn" for="restoreFile">${ic('upload', 'ic-sm')}<span>Restore backup</span></label>
-          <input id="restoreFile" type="file" accept="application/json,.json" class="hide">
-          <button type="button" class="btn btn-soft" id="installApp">${ic('smartphone', 'ic-sm')}<span>Install QuoteDesk app</span></button>
-        </div>
-      </section>
-
-      <section class="card">
-        <div class="card-head">
-          <div class="acc-title">${ic('cloud')}<div><h3>Cloud Synchronization (Ready for Deployment)</h3><div class="card-head-sub">Sync both workspaces across devices via the QuoteDesk Node.js + SQLite API</div></div></div>
-          <span class="sync-status" id="syncBadge">${lastSync ? 'Synced ' + esc(relTime(lastSync)) : 'Local only'}</span>
-        </div>
-        <div class="form-grid">
-          <div class="field">
-            <label>Cloud API base URL ${tip('Leave blank to use this server automatically (same origin). Or paste your hosted HTTPS API URL.')}</label>
-            <input id="apiUrl" type="url" placeholder="Same origin (default)" value="${esc(localStorage.getItem(API_URL_KEY) || '')}">
+      <div class="accordion" id="accBackup">
+        <button type="button" class="acc-head" data-settings-acc>
+          <span class="acc-title">${ic('download')}Data Backup, Restore & App Install</span>
+          <span class="acc-chev">${ic('chevDown', 'ic-sm')}</span>
+        </button>
+        <div class="acc-collapse"><div class="acc-inner"><div class="acc-body">
+          <p class="field-hint" style="margin:0 0 12px">Export full JSON backups of both Alliance and Green Gallery.</p>
+          <div class="actions">
+            <button type="button" class="btn" id="backup">${ic('download', 'ic-sm')}<span>Download JSON backup</span></button>
+            <label class="btn" for="restoreFile">${ic('upload', 'ic-sm')}<span>Restore backup</span></label>
+            <input id="restoreFile" type="file" accept="application/json,.json" class="hide">
+            <button type="button" class="btn btn-soft" id="installApp">${ic('smartphone', 'ic-sm')}<span>Install app</span></button>
           </div>
-          <div class="field">
-            <label>Cloud API access token ${tip('Matches QUOTEDESK_TOKEN set on your hosted QuoteDesk server. Stored locally in this browser only.')}</label>
-            <div class="input-with-btn">
-              <input id="apiToken" type="password" autocomplete="off" placeholder="Paste your QUOTEDESK_TOKEN secret" value="${esc(token)}">
-              <button type="button" class="btn btn-icon" id="toggleTokenVis" aria-label="Show or hide token" title="Show/hide token">${ic('eye', 'ic-sm')}</button>
+        </div></div></div>
+      </div>
+
+      <div class="accordion" id="accCloud">
+        <button type="button" class="acc-head" data-settings-acc>
+          <span class="acc-title">${ic('cloud')}Cloud Synchronization</span>
+          <div class="actions" style="gap:8px">
+            <span class="sync-status" id="syncBadge">${lastSync ? 'Synced ' + esc(relTime(lastSync)) : 'Local only'}</span>
+            <span class="acc-chev">${ic('chevDown', 'ic-sm')}</span>
+          </div>
+        </button>
+        <div class="acc-collapse"><div class="acc-inner"><div class="acc-body">
+          <div class="form-grid">
+            <div class="field">
+              <label>Cloud API base URL ${tip('Leave blank to use this server automatically (same origin). Or paste your hosted HTTPS API URL.')}</label>
+              <input id="apiUrl" type="url" placeholder="Same origin (default)" value="${esc(localStorage.getItem(API_URL_KEY) || '')}">
+            </div>
+            <div class="field">
+              <label>Cloud API access token ${tip('Matches QUOTEDESK_TOKEN set on your hosted QuoteDesk server. Stored locally in this browser only.')}</label>
+              <div class="input-with-btn">
+                <input id="apiToken" type="password" autocomplete="off" placeholder="Paste your QUOTEDESK_TOKEN secret" value="${esc(token)}">
+                <button type="button" class="btn btn-icon" id="toggleTokenVis" aria-label="Show or hide token" title="Show/hide token">${ic('eye', 'ic-sm')}</button>
+              </div>
             </div>
           </div>
-        </div>
-        <div style="margin-top:12px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
-          <label class="switch">
-            <input type="checkbox" id="autoSyncToggle" ${localStorage.getItem(AUTO_SYNC_KEY) === '1' ? 'checked' : ''}>
-            <span class="switch-track"></span>
-            <span>Auto-sync changes in background when online</span>
-          </label>
-        </div>
-        <div class="actions" style="margin-top:14px">
-          <button type="button" class="btn btn-primary" id="cloudSync">${btnInner('Sync now', 'refresh')}</button>
-          <button type="button" class="btn" id="checkHealth">${ic('shield', 'ic-sm')}<span>Test connection</span></button>
-          <button type="button" class="btn" id="loadAuditBtn">${ic('clock', 'ic-sm')}<span>Server audit log</span></button>
-        </div>
-        <div id="auditLogBox"></div>
-        <div class="callout neutral" style="margin-top:14px">
-          ${ic('info', 'ic-sm')}
-          <span>When connected to your hosted API, changes auto-merge safely per company namespace. Always keep your server behind HTTPS with a strong secret token.</span>
-        </div>
-      </section>
+          <div style="margin-top:12px">
+            <label class="switch">
+              <input type="checkbox" id="autoSyncToggle" ${localStorage.getItem(AUTO_SYNC_KEY) === '1' ? 'checked' : ''}>
+              <span class="switch-track"></span>
+              <span>Auto-sync changes in background when online</span>
+            </label>
+          </div>
+          <div class="actions" style="margin-top:14px">
+            <button type="button" class="btn btn-primary" id="cloudSync">${btnInner('Sync now', 'refresh')}</button>
+            <button type="button" class="btn" id="checkHealth">${ic('shield', 'ic-sm')}<span>Test connection</span></button>
+            <button type="button" class="btn" id="loadAuditBtn">${ic('clock', 'ic-sm')}<span>Server audit log</span></button>
+          </div>
+          <div id="auditLogBox"></div>
+        </div></div></div>
+      </div>
     </div>`;
   }
 
@@ -2162,7 +2170,7 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
           id: await allocateId(),
           company,
           created: new Date().toISOString(),
-          status: 'Draft',
+          status: 'Pending',
           clientCompany: prefillClient?.companyName || prefillClient?.name || '',
           clientEmail: prefillClient?.email || '',
           clientPhone: prefillClient?.phone || '',
@@ -2218,7 +2226,7 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
     const mObj = modal({
       title: q ? 'Edit Quotation' : 'New Quotation',
       cls: 'wide',
-      badgeHtml: `<span class="chip brand tnum">${esc(current.id)}</span><span class="pill ${esc(current.status || 'Draft')}">${esc(current.status || 'Draft')}</span>`,
+      badgeHtml: `<span class="chip brand tnum">${esc(current.id)}</span>`,
       body: `<div class="q-workspace">
         <div class="q-main-col">
           <section class="q-section">
@@ -2314,7 +2322,7 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
               <span class="acc-title">${ic('receipt', 'ic-sm')}Notes & Terms and Conditions</span>
               <span class="acc-chev">${ic('chevDown', 'ic-sm')}</span>
             </button>
-            <div class="acc-body">
+            <div class="acc-collapse"><div class="acc-inner"><div class="acc-body">
               <div class="field">
                 <div class="field-label"><label>Quotation note</label><div id="noteTemplateWrap">${noteDD()}</div></div>
                 <textarea id="qNote" rows="3" placeholder="Optional note displayed on quotation">${esc(current.note || '')}</textarea>
@@ -2323,7 +2331,7 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
                 <div class="field-label"><label>Terms & conditions</label><div id="termTemplateWrap">${termDD()}</div></div>
                 <textarea id="qTerms" rows="4">${esc(current.terms ?? co.terms ?? '')}</textarea>
               </div>
-            </div>
+            </div></div></div>
           </div>
 
           <div class="accordion" id="accBank">
@@ -2331,14 +2339,14 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
               <span class="acc-title">${ic('bank', 'ic-sm')}Bank Payment Details (Footer)</span>
               <span class="acc-chev">${ic('chevDown', 'ic-sm')}</span>
             </button>
-            <div class="acc-body">
+            <div class="acc-collapse"><div class="acc-inner"><div class="acc-body">
               <div class="form-grid">
                 <div class="field"><label>Bank name</label><input id="qBank" value="${esc(current.bank ?? co.bank ?? '')}"></div>
                 <div class="field"><label>Account holder</label><input id="qHolder" value="${esc(current.holder ?? co.holder ?? '')}"></div>
                 <div class="field"><label>Account number</label><input id="qAccount" value="${esc(current.account ?? co.account ?? '')}"></div>
                 <div class="field"><label>IFSC / Branch code</label><input id="qIfsc" value="${esc(current.ifsc ?? co.ifsc ?? '')}"></div>
               </div>
-            </div>
+            </div></div></div>
           </div>
         </div>
 
@@ -2765,7 +2773,7 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
           data.overallDiscount = Math.min(100, Math.max(0, Number(data.overallDiscount) || 0));
           data.overallDiscountAmount=calcData.overallDiscountAmount;
           data.total = calcData.total;
-          data.status = current.status || 'Draft';
+          data.status = normalizeStatus(current.status);
 
           if (editing) {
             let ix = db.quotes.findIndex((x) => x.id === editing.id && x.company === company);
@@ -2868,7 +2876,6 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
               <tr><td>Quote No</td><td>${esc(q.id)}</td></tr>
               <tr><td>Date</td><td>${fmtDate(q.created)}</td></tr>
               <tr><td>Valid Until</td><td>${q.due ? fmtDate(q.due) : '—'}</td></tr>
-              <tr class="no-print"><td>Status</td><td>${esc(q.status || 'Draft')}</td></tr>
             </table>
           </div>
         </div>
@@ -2984,7 +2991,7 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
     const mObj = modal({
       title: `Quotation · ${q.id}`,
       cls: 'preview-modal',
-      badgeHtml: `<span class="pill ${esc(q.status || 'Draft')}">${esc(q.status || 'Draft')}</span>`,
+      badgeHtml: '',
       body: `<div class="preview-toolbar no-print">
         <div class="actions">
           <button type="button" class="btn btn-primary" id="printNow">${ic('printer', 'ic-sm')}<span>Print / Save PDF</span></button>
@@ -3043,7 +3050,7 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
   async function duplicateQuote(q) {
     const copy = JSON.parse(JSON.stringify(q));
     copy.id = await allocateId();
-    copy.status = 'Draft';
+    copy.status = 'Pending';
     copy.created = new Date().toISOString();
     copy.due = defaultDue();
     quoteModal(copy);
@@ -3242,6 +3249,13 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
         if (q) quoteModal(q);
       };
     });
+    $$('[data-delquote]').forEach((b) => {
+      b.onclick = (e) => {
+        e.stopPropagation();
+        deleteQuoteFlow(b.dataset.delquote);
+      };
+    });
+    bindSwipeCards();
     $$('[data-preview]').forEach((el) => {
       el.onclick = () => showPreview(el.dataset.preview);
     });
@@ -3376,11 +3390,15 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
     on('newQuote', () => quoteModal());
     on('newQuote2', () => quoteModal());
     on('emptyNewQuote', () => quoteModal());
-    on('viewAll', () => { page = 'quotes'; render(); });
+    on('viewAll', () => navigateTo('quotes', 'left'));
     on('addClient', () => clientModal());
     on('addProduct', () => productModal());
-    on('openDesigner', () => { page = 'designer'; render(); });
-    on('jumpSettings', () => { page = 'settings'; render(); });
+    on('importItemsCsv', importItemsCsvModal);
+    on('openDesigner', () => navigateTo('designer', 'left'));
+    on('jumpSettings', () => navigateTo('settings', 'left'));
+    $$('[data-settings-acc]').forEach((btn) => {
+      btn.onclick = () => btn.closest('.accordion')?.classList.toggle('open');
+    });
 
     $$('[data-jump-status]').forEach((el) => {
       const go = () => {
@@ -3701,6 +3719,7 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
           throw Error('Invalid or incomplete QuoteDesk backup');
         }
         x.counter = x.counter && typeof x.counter === 'object' ? x.counter : {};
+        x.quotes = x.quotes.map((q) => ({ ...q, status: normalizeStatus(q.status) }));
         x.params = cleanParams(x.params);
         for (const co of COMPANIES) {
           x.companies[co].params = cleanParams(x.companies[co].params || x.params);
@@ -3869,6 +3888,279 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
   }
 
   /* =========================================================================
+     CSV Import for Catalogue Items (Zero-Trust RFC4180 Parser + Live Preview)
+     ========================================================================= */
+  function parseCsvRows(text) {
+    const clean = String(text || '').replace(/^\uFEFF/, '');
+    const rows = [];
+    let row = [];
+    let cell = '';
+    let inQuotes = false;
+    for (let i = 0; i < clean.length; i++) {
+      const ch = clean[i];
+      if (inQuotes) {
+        if (ch === '"' && clean[i + 1] === '"') { cell += '"'; i++; }
+        else if (ch === '"') inQuotes = false;
+        else cell += ch;
+      } else if (ch === '"') {
+        inQuotes = true;
+      } else if (ch === ',') {
+        row.push(cell.trim());
+        cell = '';
+      } else if (ch === '\n' || ch === '\r') {
+        if (ch === '\r' && clean[i + 1] === '\n') i++;
+        row.push(cell.trim());
+        if (row.some((v) => v !== '')) rows.push(row);
+        row = [];
+        cell = '';
+      } else {
+        cell += ch;
+      }
+    }
+    row.push(cell.trim());
+    if (row.some((v) => v !== '')) rows.push(row);
+    return rows;
+  }
+
+  function mapCsvProducts(rows) {
+    if (!rows.length) return { items: [], skipped: 0 };
+    const headers = rows[0].map((h) => h.toLowerCase().replace(/[^a-z0-9]/g, ''));
+    const idxOf = (...aliases) => headers.findIndex((h) => aliases.includes(h));
+    const iName = idxOf('name', 'item', 'itemname', 'product', 'productname', 'parameter', 'title');
+    const iDesc = idxOf('description', 'desc', 'details', 'specification', 'spec');
+    const iUnit = idxOf('unit', 'uom');
+    const iRate = idxOf('rate', 'price', 'amount', 'unitprice', 'cost');
+    const iGst = idxOf('gst', 'tax', 'gstpercent', 'gstpct', 'taxrate');
+    const iCode = idxOf('code', 'sku', 'itemcode');
+    const iHsn = idxOf('hsn', 'sac', 'hsncode', 'hsnsac');
+    const hasHeader = iName >= 0;
+    const dataRows = hasHeader ? rows.slice(1) : rows;
+    const items = [];
+    let skipped = 0;
+    for (const r of dataRows) {
+      const name = String(hasHeader ? r[iName] || '' : r[0] || '').trim();
+      if (!name) { skipped++; continue; }
+      const rateRaw = hasHeader ? (iRate >= 0 ? r[iRate] : 0) : r[2];
+      const gstRaw = hasHeader ? (iGst >= 0 ? r[iGst] : 18) : r[3];
+      items.push({
+        name,
+        description: String(hasHeader ? (iDesc >= 0 ? r[iDesc] || '' : '') : r[1] || '').trim(),
+        unit: String(hasHeader ? (iUnit >= 0 ? r[iUnit] || 'Nos' : 'Nos') : r[4] || 'Nos').trim() || 'Nos',
+        rate: safeNum(String(rateRaw ?? '0').replace(/[^0-9.-]/g, '')),
+        gst: safeNum(String(gstRaw ?? '18').replace(/[^0-9.-]/g, ''), 0, 100),
+        code: String(hasHeader ? (iCode >= 0 ? r[iCode] || '' : '') : '').trim(),
+        hsn: String(hasHeader ? (iHsn >= 0 ? r[iHsn] || '' : '') : '').trim()
+      });
+    }
+    return { items, skipped };
+  }
+
+  function importItemsCsvModal() {
+    let parsed = [];
+    const mObj = modal({
+      title: `Import Catalogue CSV (${companyData().name})`,
+      cls: 'mini',
+      body: `<p class="field-hint" style="margin:0 0 12px">Upload a CSV with columns: <strong>name, description, unit, rate, gst, code, hsn</strong>.</p>
+        <label class="csv-drop" id="csvDropZone" for="csvItemsFile">
+          ${ic('upload', 'ic-lg')}
+          <strong style="font-size:13.5px;color:var(--ink)">Choose CSV file or drop it here</strong>
+          <span class="field-hint">Max 2 MB · UTF-8 CSV</span>
+        </label>
+        <input id="csvItemsFile" type="file" accept=".csv,text/csv" class="hide">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:12px;flex-wrap:wrap">
+          <label class="switch">
+            <input type="checkbox" id="csvMergeToggle" checked>
+            <span class="switch-track"></span>
+            <span>Update existing items with same name</span>
+          </label>
+          <button type="button" class="btn btn-sm btn-ghost" id="dlSampleCsv">${ic('download', 'ic-sm')}Sample CSV</button>
+        </div>
+        <div id="csvPreviewBox"></div>`,
+      footer: `<button type="button" class="btn" id="cancelCsv">Cancel</button>
+               <button type="button" class="btn btn-primary" id="confirmCsvImport" disabled>${btnInner('Import items', 'check')}</button>`
+    });
+    const m = mObj.el;
+    const fileInp = $('#csvItemsFile', m);
+    const dropZone = $('#csvDropZone', m);
+    const prevBox = $('#csvPreviewBox', m);
+    const importBtn = $('#confirmCsvImport', m);
+
+    const handleFile = (file) => {
+      if (!file) return;
+      if (file.size > 2 * 1024 * 1024) {
+        toast('CSV file exceeds 2 MB limit.', 'err');
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        const res = mapCsvProducts(parseCsvRows(reader.result));
+        parsed = res.items;
+        if (!parsed.length) {
+          prevBox.innerHTML = `<div class="field-err" style="margin-top:10px">${ic('alert', 'ic-sm')}No valid item rows found in this CSV.</div>`;
+          importBtn.disabled = true;
+          return;
+        }
+        prevBox.innerHTML = `<div class="field-hint" style="margin-top:12px">Found <strong>${parsed.length}</strong> ready item(s)${res.skipped ? ` (${res.skipped} blank row skipped)` : ''}. Preview:</div>
+          <div class="csv-preview-wrap"><table><thead><tr><th>Name</th><th>Unit</th><th>Rate</th><th>GST</th></tr></thead><tbody>
+            ${parsed.slice(0, 20).map((it) => `<tr><td><b>${esc(it.name)}</b></td><td>${esc(it.unit)}</td><td class="tnum">${money(it.rate)}</td><td class="tnum">${it.gst}%</td></tr>`).join('')}
+          </tbody></table></div>`;
+        importBtn.disabled = false;
+      };
+      reader.readAsText(file);
+    };
+
+    fileInp.onchange = (e) => { handleFile(e.target.files?.[0]); e.target.value = ''; };
+    dropZone.ondragover = (e) => { e.preventDefault(); dropZone.classList.add('drag'); };
+    dropZone.ondragleave = () => dropZone.classList.remove('drag');
+    dropZone.ondrop = (e) => { e.preventDefault(); dropZone.classList.remove('drag'); handleFile(e.dataTransfer?.files?.[0]); };
+    $('#dlSampleCsv', m).onclick = () => {
+      const sample = 'name,description,unit,rate,gst,code,hsn\n"Acoustic Wall Panel","600x600mm fabric finish",Sq.ft,450,18,AWP-01,6809\n"LED Linear Light 40W","1200mm recessed profile",Nos,1200,18,LLL-40,9405\n';
+      const url = URL.createObjectURL(new Blob([sample], { type: 'text/csv;charset=utf-8;' }));
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'quotedesk-items-sample.csv';
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    };
+    $('#cancelCsv', m).onclick = mObj.close;
+    importBtn.onclick = () => {
+      if (!parsed.length) return;
+      const merge = $('#csvMergeToggle', m).checked;
+      runButtonState(
+        importBtn,
+        async () => {
+          let added = 0;
+          let updated = 0;
+          for (const it of parsed) {
+            const existing = merge
+              ? db.products.find((p) => p.company === company && p.name.trim().toLowerCase() === it.name.toLowerCase())
+              : null;
+            if (existing) {
+              Object.assign(existing, {
+                description: it.description || existing.description,
+                unit: it.unit || existing.unit,
+                rate: it.rate,
+                gst: it.gst,
+                code: it.code || existing.code,
+                hsn: it.hsn || existing.hsn
+              });
+              updated++;
+            } else {
+              db.products.push({ id: uid(), company, ...it, image: '' });
+              added++;
+            }
+          }
+          if (!save()) return false;
+          setTimeout(() => {
+            mObj.close();
+            render();
+            toast(`Imported ${added} new${updated ? `, updated ${updated}` : ''} items`);
+          }, 90);
+          return true;
+        },
+        'Imported!',
+        400
+      );
+    };
+  }
+
+  /* =========================================================================
+     Touch / Finger-Sliding Gestures (Mobile & Tablet)
+     ========================================================================= */
+  function bindSwipeCards() {
+    $$('.swipe-card').forEach((card) => {
+      let sx = 0;
+      let sy = 0;
+      let dx = 0;
+      let dragging = false;
+      let opened = false;
+      card.addEventListener('touchstart', (e) => {
+        if (e.touches.length !== 1) return;
+        sx = e.touches[0].clientX;
+        sy = e.touches[0].clientY;
+        dx = 0;
+        dragging = false;
+      }, { passive: true });
+      card.addEventListener('touchmove', (e) => {
+        const cx = e.touches[0].clientX - sx;
+        const cy = e.touches[0].clientY - sy;
+        if (!dragging) {
+          if (Math.abs(cx) > 10 && Math.abs(cx) > Math.abs(cy) * 1.4) {
+            dragging = true;
+            card.classList.add('dragging');
+          } else return;
+        }
+        dx = Math.max(-132, Math.min(opened ? 132 : 0, cx));
+        const offset = opened ? -128 + dx : dx;
+        card.style.transform = `translateX(${Math.max(-136, Math.min(0, offset))}px)`;
+      }, { passive: true });
+      card.addEventListener('touchend', () => {
+        if (!dragging) return;
+        card.classList.remove('dragging');
+        if (!opened && dx < -48) {
+          opened = true;
+          card.style.transform = 'translateX(-128px)';
+        } else if (opened && dx > 36) {
+          opened = false;
+          card.style.transform = 'translateX(0)';
+        } else {
+          card.style.transform = opened ? 'translateX(-128px)' : 'translateX(0)';
+        }
+      }, { passive: true });
+    });
+  }
+
+  let gesturesBound = false;
+  function bindSwipeGestures() {
+    // 1. Swipe directly on the top workspace sliding pill bar to toggle Alliance <-> Green Gallery.
+    const rail = $('.ws-rail');
+    if (rail) {
+      let rx = 0;
+      let ry = 0;
+      rail.addEventListener('touchstart', (e) => {
+        rx = e.touches[0].clientX;
+        ry = e.touches[0].clientY;
+      }, { passive: true });
+      rail.addEventListener('touchend', (e) => {
+        const dx = e.changedTouches[0].clientX - rx;
+        const dy = e.changedTouches[0].clientY - ry;
+        if (Math.abs(dx) > 42 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+          if (dx < 0 && company === 'alliance') switchCompany('green-gallery');
+          else if (dx > 0 && company === 'green-gallery') switchCompany('alliance');
+        }
+      }, { passive: true });
+    }
+
+    // 2. Global horizontal swipe on mobile main canvas to switch pages smoothly.
+    if (gesturesBound) return;
+    gesturesBound = true;
+    let mx = 0;
+    let my = 0;
+    let skip = false;
+    document.addEventListener('touchstart', (e) => {
+      if (e.touches.length !== 1) return;
+      if (window.innerWidth > 960) { skip = true; return; }
+      const t = e.target;
+      if (t.closest('input, textarea, select, .modal-backdrop, .sheet-backdrop, .table-wrap, .filter-tabs, .swipe-card, .ws-rail')) {
+        skip = true;
+        return;
+      }
+      skip = false;
+      mx = e.touches[0].clientX;
+      my = e.touches[0].clientY;
+    }, { passive: true });
+    document.addEventListener('touchend', (e) => {
+      if (skip) return;
+      const dx = e.changedTouches[0].clientX - mx;
+      const dy = e.changedTouches[0].clientY - my;
+      if (Math.abs(dx) < 78 || Math.abs(dx) < Math.abs(dy) * 2) return;
+      const idx = PAGE_ORDER.indexOf(page);
+      if (dx < 0 && idx < PAGE_ORDER.length - 1) navigateTo(PAGE_ORDER[idx + 1], 'left');
+      else if (dx > 0 && idx > 0) navigateTo(PAGE_ORDER[idx - 1], 'right');
+    }, { passive: true });
+  }
+
+  /* =========================================================================
      Quick Command Palette (Ctrl+K / Cmd+K)
      ========================================================================= */
   function openCommandPalette() {
@@ -4004,7 +4296,7 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
       return;
     }
     if (e.key !== 'Escape') return;
-    if (moreDropupEl) {
+    if (moreDropupStack) {
       closeMoreDropup();
       return;
     }

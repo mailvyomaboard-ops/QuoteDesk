@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.3.0 — 2026-12-19
+
+### Simplified UX, CSV Item Import, Mobile Dock & Touch Gestures
+- **Removed `Draft` status** everywhere in the UI and removed the `STATUS` row / badge from quotation editor & preview documents (legacy saved `'Draft'` records normalize seamlessly to `'Pending'`).
+- **Side-by-Side `BILL TO` & `FROM`** on BOTH desktop and mobile (`390×844` verified exact top alignment and equal widths).
+- **Simplified, Calm Page Architecture**: Streamlined Dashboard (KPI strip + Recent Quotations + Status Overview + 6-Month Trend; removed redundant readiness banner, Live Activity panel, and Shortcuts ribbon) and folded Settings backup/cloud sections into smooth GPU `grid-template-rows` accordions.
+- **Catalogue CSV Import**: Added **Import CSV** modal with drag-and-drop upload, RFC4180 quote-safe parser, flexible header aliases, downloadable **Sample CSV**, live preview table, and Append/Update-matching toggle.
+- **Redesigned Mobile Bottom Dock**: Floating pill on the left with **`••• More` (far left) | `Home` | `Settings`**, plus a **standalone circular `+` FAB outside to the right** in company royal blue / emerald green with metallic rim.
+- **Staggered Individual Pill Drop-Up**: Tapping `••• More` pops up 5 individual floating rounded pills one by one upward with staggered `ease-out` timing (`Quotations`, `Clients`, `Catalogue`, `Form Designer`, `Quick Search`), reversing smoothly on close.
+- **Mobile Touch Gestures**: Swipe top workspace pill bar to switch Alliance ↔ Green Gallery, swipe main canvas horizontally to navigate pages with directional slide animations, swipe left on mobile quotation cards for Edit/Delete actions, and swipe down on bottom sheets to dismiss.
+- Lowered `.mobile-dock-wrap` `z-index` below open modals so previews/editors are never covered by the dock on mobile.
+- Bumped PWA service worker cache to `quotedesk-shell-v14`.
+
 ## 2.2.0 — 2026-12-19
 
 ### Executive Craft, True Metallic Silver/Gold & Streamlined Mobile Dock

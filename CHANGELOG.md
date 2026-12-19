@@ -1,0 +1,45 @@
+# Changelog
+
+## 2.1.0 — 2026-12-19
+
+### Executive Polish, Sliding Workspace Switcher & Real-Time Upgrades
+- **Centered Top Sliding Pill Workspace Switcher**: Moved the Alliance ↔ Green Gallery switcher out of the sidebar and mobile dropdown into a dedicated sleek bar directly beneath the topbar with an animated GPU `transform: translateX(...)` sliding pill thumb (Alliance corporate blue / Green Gallery emerald + champagne gold ring).
+- **Command Palette (`Ctrl+K` / `⌘K`)**: Instant keyboard-navigable quick search across quotations, clients, catalogue items, pages, and workspace actions.
+- **Eliminated Redundancy & Alignment Polish**: Removed duplicate dashboard CTA from topbar, added live IST clock/date pill, company crest monogram (`A` / `GG`), bottom-center single toast (never blocks action buttons), balanced Adjustments grid (`1fr 1fr 1.32fr`), and crisp Indian Rupees **Amount in Words** on A4 quotation documents.
+- **Real-Time Live Updates**: Added 6-Month Quotation Trend bar chart (computed strictly from actual saved quotes), Live Activity feed with auto-refreshing relative timestamps (30s interval), live `Overdue` / `Due soon` badges, per-line `Taxable + GST` hints inside the editor, and cross-tab `localStorage` synchronization.
+- **Cloud-Sync Readiness**: Added configurable Cloud API base URL, debounced background Auto-sync toggle, live Server Audit Log viewer (`GET /api/audit/:company`), and opt-in `CORS_ORIGIN` allow-list in `server/index.js` (Zero-Trust: disabled by default).
+- Bumped PWA service worker cache to `quotedesk-shell-v12`.
+
+## 2.0.0 — 2026-12-19
+
+### UI/UX & Design System Overhaul
+- Rebuilt visual design system in `public/styles.css` with reusable tokens, clean layered surfaces, subtle shadows, `tabular-nums` financial typography, and dual distinct identities: **Alliance** (corporate blue) and **Green Gallery** (deep architectural green with gold accents).
+- Replaced Unicode glyphs with a cohesive inline **Lucide** SVG icon library in `public/app.js` (zero external CDN requests; 100% offline-ready).
+- Redesigned **Dashboard** with hero value KPI + acceptance progress bar, total/accepted/pending metrics with conversion rate & average quote value, setup readiness prompt, interactive clickable **Status Breakdown** chart, Recent Quotations, and Quick Actions tiles.
+- Redesigned **Quotation Editor** into a 2-column desktop workspace with grouped cards (Client & Billing, Quotation Details, Line Items, Discounts & Adjustments, expandable Accordions for Notes/Terms & Bank Details) and a sticky live **Financial Summary** panel (plus a fixed expandable bottom total bar on mobile).
+- Added previously missing **Line Discount (%)**, **Client State (GST)**, **Client Phone**, **Contact Person**, **HSN/SAC code**, **Auto Round-off**, **Row Duplicate**, **Save to Clients** shortcut, and **Quotation Delete** workflows.
+- Redesigned **Quotation Preview & A4 Print Document** (`#printQuote`) with dual-branded accents, Bill To / From cards, optional Discount & HSN columns, itemized Totals breakdown, CGST+SGST / IGST tax summary, Bank Payment Details box, `@page { size: A4; margin: 10mm; }`, and `break-inside: avoid` print guards.
+- Upgraded **Quotations History** with status filter pill tabs + live counts, sorting (newest/oldest/highest/lowest/client A–Z), filtered value summary strip, inline status dropdown pills, desktop context menus, and mobile bottom action sheets.
+- Upgraded **Clients** and **Catalogue** with monogram badges, GST rate filter, quote count/lifetime value metrics, quick "Quote" action, and dedicated mobile card layouts (zero horizontal overflow).
+- Upgraded **Form Designer** to a 2-pane layout with animated toggle switches, conditional dropdown choices input, and a real-time **Live Form Preview**.
+- Upgraded **Company Settings** with live quote ID prefix preview, token visibility toggle, API health test button, and online/offline topbar status indicator.
+- Added tactile interactions inspired by modern component & motion principles: spinner-to-success save/sync buttons, shake-on-error inline validation, hold-to-confirm destructive action dialogs, accordions, contextual tooltips, and reduced-motion support.
+
+### Bug Fixes & Security Hardening
+- **Fixed critical Express route shadowing bugs** in `server/index.js`: moved `POST /api/:company/next-number` and `GET /api/audit/:company` above `/api/:company/:kind` so atomic sequence numbering and audit log reads work properly.
+- **Fixed dropdown click propagation bug** on `#qClientCompany` so clicking the client picker opens and stays open reliably.
+- Hardened `server/index.js` with SHA-256 constant-time bearer token auth, O(1) fixed-window rate limiting + failed-auth lockout (`429`), strict record ID validation, safe `JSON.parse` guards, SQLite WAL mode + `audit_company_id` composite index, explicit Helmet CSP, graceful shutdown, and Big-O docstrings.
+- Hardened frontend with raster-only image MIME/size validation (`data:image/svg+xml` blocked), `AbortController` network timeouts, `syncInProgress` lock, and `localStorage` quota-error handling.
+- Updated `better-sqlite3` dependency to `^12.9.0` for prebuilt binary compatibility across Node.js 20–25 (preserving Node 20 Docker support).
+- Bumped PWA service worker cache to `quotedesk-shell-v11`.
+
+## 1.0.1 — 2026-12-18
+
+- Fixed quotation live totals referencing an undefined GST value.
+- Centralized quotation total calculations and added dependency-free smoke tests.
+- Applied overall discounts consistently to taxable value and GST, and saved the discount amount for printed quotations.
+- Clamped negative quantity/rate and out-of-range discount/GST inputs for calculation safety.
+- Made legacy quotations with no client state default to the company's state for GST presentation.
+- Expanded printed quotation totals to show line discount, overall discount, extra charges/round-off and GST split.
+- Prevented company/collection record ID collisions in the SQLite API and deduplicated legacy rows on reads.
+- Improved backup validation, CSV formula-injection protection and PWA cache refresh behavior.

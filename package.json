@@ -1,0 +1,19 @@
+{
+  "name": "quotedesk",
+  "version": "2.1.0",
+  "private": true,
+  "description": "Mobile-first quotation manager for Alliance and Green Gallery",
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node --watch server/index.js",
+    "test": "node tests/smoke.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "better-sqlite3": "^12.9.0",
+    "express": "^4.21.2",
+    "helmet": "^8.0.0"
+  }
+}

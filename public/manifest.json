@@ -1,0 +1,20 @@
+{
+  "name": "QuoteDesk",
+  "short_name": "QuoteDesk",
+  "description": "Quotation manager for Alliance and Green Gallery",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#f6f8fb",
+  "theme_color": "#1d4ed8",
+  "categories": ["business", "finance", "productivity"],
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+node_modules
+.env
+.env.*
+!.env.example
+.git
+.gitignore
+server/*.sqlite
+server/*.sqlite-shm
+server/*.sqlite-wal
+tests
+CHANGELOG.md
+TESTING.md
+*.log
+.DS_Store

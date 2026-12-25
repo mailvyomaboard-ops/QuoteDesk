@@ -48,15 +48,117 @@
     return Math.min(max, Math.max(min, n));
   };
 
-  const KEY = 'quotedesk-v1';
-  const TOKEN_KEY = 'quotedesk-api-token';
+  const LEGACY_KEYS = [
+    'quotedesk-v1',
+    'quotedesk-api-token',
+    'quotedesk-last-user-id',
+    'quotedesk-last-sync',
+    'quotedesk-pending-deletes',
+    'quotedesk-auto-sync'
+  ];
   const API_URL_KEY = 'quotedesk-api-url';
-  const AUTO_SYNC_KEY = 'quotedesk-auto-sync';
-  const SYNC_KEY = 'quotedesk-last-sync';
   const STATUSES = ['Pending', 'Sent', 'Accepted', 'Rejected', 'Expired'];
   const COMPANIES = ['alliance', 'green-gallery'];
   const PAGE_ORDER = ['designer', 'products', 'clients', 'quotes', 'dashboard', 'settings'];
   const normalizeStatus = (s) => (!s || s === 'Draft' ? 'Pending' : STATUSES.includes(s) ? s : 'Pending');
+
+  // Zero-persistence policy: purge any legacy business data or tokens from browser storage immediately.
+  for (const k of LEGACY_KEYS) {
+    try { localStorage.removeItem(k); } catch { /* ignore */ }
+  }
+
+  let cloudUser = null;
+  let lastUserIdMem = '';
+  let lastSyncMem = '';
+  let pendingDeletesMem = {};
+  let autoSyncEnabledMem = true;
+  let cloudAuthStatus = { setupRequired: false, hasUsers: false, apiTokenConfigured: false, checked: false };
+  let refreshPromise = null;
+
+  function wipeLocalBusinessData(clearUserTrack = true) {
+    for (const k of LEGACY_KEYS) {
+      try { localStorage.removeItem(k); } catch { /* ignore */ }
+    }
+    pendingDeletesMem = {};
+    lastSyncMem = '';
+    if (clearUserTrack) lastUserIdMem = '';
+    db = seed();
+    if ('serviceWorker' in navigator && navigator.serviceWorker.controller) {
+      navigator.serviceWorker.controller.postMessage({ type: 'CLEAR_CACHE' });
+    }
+  }
+
+  function applyAuthenticatedUserIsolation(user) {
+    if (!user || !user.id) return;
+    if (lastUserIdMem && lastUserIdMem !== user.id) {
+      wipeLocalBusinessData(false);
+    }
+    lastUserIdMem = user.id;
+    const allowed = new Set(Array.isArray(user.companies) ? user.companies : []);
+    if (allowed.size > 0) {
+      const freshSeed = seed();
+      db.quotes = db.quotes.filter((x) => allowed.has(x.company));
+      db.clients = db.clients.filter((x) => allowed.has(x.company));
+      db.products = db.products.filter((x) => allowed.has(x.company));
+      for (const co of COMPANIES) {
+        if (!allowed.has(co)) {
+          db.companies[co] = freshSeed.companies[co];
+        }
+      }
+    }
+    enforceCompanyScope();
+  }
+
+  function isCompanyAllowed(co) {
+    if (!cloudUser || !Array.isArray(cloudUser.companies) || !cloudUser.companies.length) return true;
+    return cloudUser.companies.includes(co);
+  }
+
+  function enforceCompanyScope() {
+    if (cloudUser && Array.isArray(cloudUser.companies) && cloudUser.companies.length && !cloudUser.companies.includes(company)) {
+      const next = COMPANIES.find((c) => cloudUser.companies.includes(c));
+      if (next) company = next;
+    }
+  }
+
+  function getCookie(name) {
+    const prefix = name + '=';
+    const parts = document.cookie ? document.cookie.split(';') : [];
+    for (const part of parts) {
+      const trimmed = part.trim();
+      if (trimmed.startsWith(prefix)) {
+        try {
+          return decodeURIComponent(trimmed.slice(prefix.length));
+        } catch {
+          return trimmed.slice(prefix.length);
+        }
+      }
+    }
+    return '';
+  }
+
+  function loadPendingDeletes() {
+    return pendingDeletesMem && typeof pendingDeletesMem === 'object' ? pendingDeletesMem : {};
+  }
+
+  function savePendingDeletes(map) {
+    pendingDeletesMem = map && typeof map === 'object' ? map : {};
+  }
+
+  function queuePendingDelete(co, kind, id, baseVersion) {
+    if (!id || !co || !kind) return;
+    const map = loadPendingDeletes();
+    const list = Array.isArray(map[co]) ? map[co] : [];
+    if (!list.some((x) => x.kind === kind && x.id === id)) {
+      list.push({ kind, id, baseVersion: Number.isFinite(Number(baseVersion)) ? Number(baseVersion) : undefined });
+      map[co] = list;
+      savePendingDeletes(map);
+    }
+  }
+
+  function isCloudAuthenticated() {
+    return Boolean(cloudUser);
+  }
 
   function apiBaseUrl() {
     const raw = String(localStorage.getItem(API_URL_KEY) || '').trim().replace(/\/+$/, '');
@@ -297,49 +399,23 @@
   }
 
   function load() {
-    try {
-      const raw = localStorage.getItem(KEY);
-      if (!raw) return seed();
-      const d = JSON.parse(raw);
-      if (!d || typeof d !== 'object' || !d.companies) return seed();
-      const base = seed();
-      d.counter = d.counter && typeof d.counter === 'object' ? d.counter : {};
-      d.clients = Array.isArray(d.clients) ? d.clients : [];
-      d.products = Array.isArray(d.products) ? d.products : [];
-      d.quotes = Array.isArray(d.quotes) ? d.quotes.map((q) => ({ ...q, status: normalizeStatus(q.status) })) : [];
-      d.params = cleanParams(d.params);
-      for (const co of COMPANIES) {
-        d.companies[co] = { ...base.companies[co], ...(d.companies[co] || {}) };
-        d.companies[co].params = cleanParams(d.companies[co].params || d.params);
-        ensureCompanyBanks(d.companies[co]);
-      }
-      return d;
-    } catch {
-      return seed();
-    }
+    return seed();
   }
 
   let autoSyncTimer = null;
 
   function save() {
-    try {
-      localStorage.setItem(KEY, JSON.stringify(db));
-      scheduleAutoSync();
-      return true;
-    } catch (err) {
-      toast('Storage full — could not save. Remove large images or download a backup.', 'err', 5200);
-      console.error('[QuoteDesk] localStorage save error:', err);
-      return false;
-    }
+    scheduleAutoSync();
+    return true;
   }
 
   function scheduleAutoSync() {
-    if (localStorage.getItem(AUTO_SYNC_KEY) !== '1') return;
-    if (!localStorage.getItem(TOKEN_KEY) || !navigator.onLine) return;
+    if (!autoSyncEnabledMem) return;
+    if (!isCloudAuthenticated() || !navigator.onLine) return;
     clearTimeout(autoSyncTimer);
     autoSyncTimer = setTimeout(() => {
       if (!syncInProgress) cloudSync(null, true);
-    }, 1500);
+    }, 600);
   }
 
   function companyData() {
@@ -401,24 +477,15 @@
     return `${prefix}-${day}-${String(db.counter[k]).padStart(3, '0')}`;
   }
   async function allocateId() {
-    const token = localStorage.getItem(TOKEN_KEY) || '';
-    if (token && navigator.onLine) {
-      const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 3500);
+    if (isCloudAuthenticated() && navigator.onLine) {
       try {
-        const r = await fetch(`${apiBaseUrl()}/api/${company}/next-number`, {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${token}` },
-          signal: ctrl.signal
-        });
+        const r = await apiFetch(`/api/${company}/next-number`, { method: 'POST' }, 3500);
         if (r.ok) {
           const json = await r.json();
           if (json?.id) return json.id;
         }
       } catch {
         // Fallback silently to local device counter when offline or server unavailable.
-      } finally {
-        clearTimeout(timer);
       }
     }
     return idFor();
@@ -1184,7 +1251,7 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
         <div class="sidebar-foot">
           <div class="sidebar-storage">
             ${ic('shield', 'ic-sm')}
-            <span>${localStorage.getItem(TOKEN_KEY) ? 'Cloud sync configured. Local copy kept safely on device.' : 'Saved locally. Cloud sync & JSON backups available in Settings.'}</span>
+            <span>${cloudUser ? `Signed in as ${esc(cloudUser.name)} (${esc(cloudUser.role)}). Sync ready.` : 'Local mode. Sign in under Settings for secure cloud sync.'}</span>
           </div>
         </div>
       </aside>
@@ -1220,8 +1287,8 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
         <div class="ws-rail" aria-label="Company workspace switcher">
           <div class="ws-pill-track" data-active="${company}" role="tablist" aria-label="Switch company workspace">
             <div class="ws-pill-thumb" aria-hidden="true"></div>
-            <button type="button" class="ws-pill-btn ${company === 'alliance' ? 'active' : ''}" data-switch-co="alliance" role="tab" aria-selected="${company === 'alliance'}">Alliance</button>
-            <button type="button" class="ws-pill-btn ${company === 'green-gallery' ? 'active' : ''}" data-switch-co="green-gallery" role="tab" aria-selected="${company === 'green-gallery'}">Green Gallery</button>
+            <button type="button" class="ws-pill-btn ${company === 'alliance' ? 'active' : ''}" data-switch-co="alliance" role="tab" aria-selected="${company === 'alliance'}" ${!isCompanyAllowed('alliance') ? 'disabled title="No access to Alliance"' : ''}>Alliance</button>
+            <button type="button" class="ws-pill-btn ${company === 'green-gallery' ? 'active' : ''}" data-switch-co="green-gallery" role="tab" aria-selected="${company === 'green-gallery'}" ${!isCompanyAllowed('green-gallery') ? 'disabled title="No access to Green Gallery"' : ''}>Green Gallery</button>
           </div>
         </div>
 
@@ -1249,7 +1316,13 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
     </div>`;
 
     $$('[data-switch-co]').forEach((b) => {
-      b.onclick = () => switchCompany(b.dataset.switchCo);
+      b.onclick = () => {
+        if (!isCompanyAllowed(b.dataset.switchCo)) {
+          toast('You do not have access to that workspace.', 'warn');
+          return;
+        }
+        switchCompany(b.dataset.switchCo);
+      };
     });
     $$('[data-page]').forEach((b) => {
       b.onclick = () => {
@@ -1286,6 +1359,7 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
   function renderPage() {
     const m = $('#main');
     if (!m) return;
+    document.title = `${pageMeta(page)} — ${companyData().name} | QuoteDesk`;
     m.classList.remove('page-exit-left', 'page-exit-right', 'page-enter', 'page-enter-left', 'page-enter-right');
     if (page === 'dashboard') m.innerHTML = dashboardPage();
     else if (page === 'quotes') m.innerHTML = quotesPage();
@@ -2063,8 +2137,7 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
   function settingsPage() {
     const c = companyData();
     const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }).replaceAll('-', '');
-    const lastSync = localStorage.getItem(SYNC_KEY) || '';
-    const token = localStorage.getItem(TOKEN_KEY) || '';
+    const lastSync = lastSyncMem || '';
 
     return `${pageHead(
       'Workspace Configuration',
@@ -2168,29 +2241,47 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
 
       <div class="accordion" id="accCloud">
         <button type="button" class="acc-head" data-settings-acc>
-          <span class="acc-title">${ic('cloud')}Cloud Synchronization</span>
+          <span class="acc-title">${ic('cloud')}Cloud Account &amp; Synchronization</span>
           <div class="actions" style="gap:8px">
-            <span class="sync-status" id="syncBadge">${lastSync ? 'Synced ' + esc(relTime(lastSync)) : 'Local only'}</span>
+            <span class="sync-status ${cloudUser ? 'ok' : ''}" id="syncBadge">${cloudUser ? esc(`${cloudUser.email} (${cloudUser.role})`) : lastSync ? 'Synced ' + esc(relTime(lastSync)) : 'Local only'}</span>
             <span class="acc-chev">${ic('chevDown', 'ic-sm')}</span>
           </div>
         </button>
         <div class="acc-collapse"><div class="acc-inner"><div class="acc-body">
+          <div class="callout ${cloudUser ? 'neutral' : 'warn'}" style="margin-bottom:14px">
+            ${ic(cloudUser ? 'shield' : 'info', 'ic-sm')}
+            <span>${
+              cloudUser
+                ? `Signed in as <strong>${esc(cloudUser.name)}</strong> (${esc(cloudUser.email)}) · Role: <strong>${esc(cloudUser.role)}</strong>`
+                : cloudAuthStatus.setupRequired
+                ? 'First-run setup is ready. Create your workspace <strong>owner</strong> account to enable secure cloud sync.'
+                : 'Sign in with your QuoteDesk account for encrypted cloud sync, audit logs, and multi-device backup.'
+            }</span>
+          </div>
+          <div class="actions" style="margin-bottom:16px">
+            ${
+              cloudUser
+                ? `<button type="button" class="btn" id="openChangePwBtn">${ic('shield', 'ic-sm')}<span>Change password</span></button>
+                   ${['owner', 'admin'].includes(cloudUser.role) ? `<button type="button" class="btn" id="openTeamBtn">${ic('users', 'ic-sm')}<span>Manage team</span></button>` : ''}
+                   <button type="button" class="btn" id="cloudSignOutBtn">${ic('x', 'ic-sm')}<span>Sign out</span></button>
+                   <button type="button" class="btn btn-danger" id="cloudSignOutAllBtn">${ic('alert', 'ic-sm')}<span>Sign out all devices</span></button>`
+                : cloudAuthStatus.setupRequired
+                ? `<button type="button" class="btn btn-primary" id="openSetupBtn">${ic('shield', 'ic-sm')}<span>Create owner account</span></button>
+                   <button type="button" class="btn" id="openSignInBtn">${ic('cloud', 'ic-sm')}<span>Sign in</span></button>`
+                : `<button type="button" class="btn btn-primary" id="openSignInBtn">${ic('cloud', 'ic-sm')}<span>Sign in</span></button>
+                   <button type="button" class="btn" id="openSetupBtn" style="display:none">${ic('shield', 'ic-sm')}<span>Create owner account</span></button>`
+            }
+          </div>
           <div class="form-grid">
-            <div class="field">
+            <div class="field span-2">
               <label>Cloud API base URL ${tip('Leave blank to use this server automatically (same origin). Or paste your hosted HTTPS API URL.')}</label>
               <input id="apiUrl" type="url" placeholder="Same origin (default)" value="${esc(localStorage.getItem(API_URL_KEY) || '')}">
             </div>
-            <div class="field">
-              <label>Cloud API access token ${tip('Matches QUOTEDESK_TOKEN set on your hosted QuoteDesk server. Stored locally in this browser only.')}</label>
-              <div class="input-with-btn">
-                <input id="apiToken" type="password" autocomplete="off" placeholder="Paste your QUOTEDESK_TOKEN secret" value="${esc(token)}">
-                <button type="button" class="btn btn-icon" id="toggleTokenVis" aria-label="Show or hide token" title="Show/hide token">${ic('eye', 'ic-sm')}</button>
-              </div>
-            </div>
           </div>
+          <p class="field-hint" style="margin:8px 0 0">Authentication uses <strong>HttpOnly, SameSite=Strict</strong> session cookies with CSRF protection and rotating refresh tokens. Owner-level bearer tokens are disabled in the browser.</p>
           <div style="margin-top:12px">
             <label class="switch">
-              <input type="checkbox" id="autoSyncToggle" ${localStorage.getItem(AUTO_SYNC_KEY) === '1' ? 'checked' : ''}>
+              <input type="checkbox" id="autoSyncToggle" ${autoSyncEnabledMem ? 'checked' : ''}>
               <span class="switch-track"></span>
               <span>Auto-sync changes in background when online</span>
             </label>
@@ -3231,6 +3322,8 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
       danger: true
     });
     if (!ok) return false;
+    const targetQuote = db.quotes.find((x) => x.id === id && x.company === company);
+    if (targetQuote) queuePendingDelete(company, 'quotes', targetQuote.id, targetQuote._version);
     db.quotes = db.quotes.filter((x) => !(x.id === id && x.company === company));
     save();
     render();
@@ -3502,6 +3595,7 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
           holdToConfirm: true
         });
         if (!ok) return;
+        queuePendingDelete(c.company || company, 'clients', c.id, c._version);
         db.clients = db.clients.filter((x) => x.id !== c.id);
         save();
         render();
@@ -3530,6 +3624,7 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
           holdToConfirm: true
         });
         if (!ok) return;
+        queuePendingDelete(p.company || company, 'products', p.id, p._version);
         db.products = db.products.filter((x) => x.id !== p.id);
         save();
         render();
@@ -3801,13 +3896,47 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
         };
       });
       on('backup', backup);
-      on('toggleTokenVis', () => {
-        const inp = $('#apiToken');
-        const btn = $('#toggleTokenVis');
-        if (!inp || !btn) return;
-        const show = inp.type === 'password';
-        inp.type = show ? 'text' : 'password';
-        btn.innerHTML = ic(show ? 'eyeOff' : 'eye', 'ic-sm');
+      on('openSignInBtn', () => openAuthModal('login'));
+      on('openSetupBtn', () => openAuthModal('setup'));
+      on('openChangePwBtn', () => openChangePasswordModal());
+      on('openTeamBtn', () => openTeamModal());
+      on('cloudSignOutBtn', async () => {
+        let serverConfirmed = false;
+        try {
+          const r = await apiFetch('/api/auth/logout', { method: 'POST' }, 5000, false);
+          serverConfirmed = r.ok;
+        } catch {
+          serverConfirmed = false;
+        }
+        cloudUser = null;
+        wipeLocalBusinessData();
+        await probeCloudAuth(true);
+        render();
+        if (serverConfirmed) {
+          toast('Signed out and server session revoked');
+        } else {
+          toast('Local cache cleared, but server session could not be revoked (offline/error). Retry or use Sign out all devices when online.', 'warn', 5500);
+        }
+      });
+      on('cloudSignOutAllBtn', async () => {
+        const ok = await confirmDialog({
+          title: 'Sign out all devices?',
+          message: 'All active sessions on every device will be revoked, and local cached data on this browser will be cleared.',
+          confirmText: 'Hold to revoke all',
+          holdToConfirm: true,
+          danger: true
+        });
+        if (!ok) return;
+        try {
+          const r = await apiFetch('/api/auth/logout-all', { method: 'POST' }, 8000);
+          if (!r.ok) throw Error((await r.json().catch(() => ({}))).error || `HTTP ${r.status}`);
+          cloudUser = null;
+          wipeLocalBusinessData();
+          render();
+          toast('All sessions revoked & local cache cleared');
+        } catch (err) {
+          toast(`Could not revoke sessions: ${err.message}`, 'err');
+        }
       });
       on('checkHealth', async () => {
         const badge = $('#syncBadge');
@@ -3817,11 +3946,27 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
           const r = await fetchWithTimeout(`${apiBaseUrl()}/api/health`, {}, 5000);
           if (!r.ok) throw Error(`HTTP ${r.status}`);
           const data = await r.json();
-          if (badge) {
-            badge.className = `sync-status ${data.configured ? 'ok' : ''}`;
-            badge.textContent = data.configured ? 'API reachable & configured' : 'API up (token not set)';
+          if (data.authModes) {
+            cloudAuthStatus = { ...cloudAuthStatus, ...data.authModes, checked: true };
           }
-          toast(data.configured ? 'Cloud API is ready!' : 'Server reachable, but QUOTEDESK_TOKEN is not set.', data.configured ? 'ok' : 'warn');
+          if (badge) {
+            badge.className = `sync-status ${data.configured || data.authModes?.setupRequired ? 'ok' : ''}`;
+            badge.textContent = cloudUser
+              ? `${cloudUser.email} (${cloudUser.role})`
+              : data.authModes?.setupRequired
+              ? 'Ready for owner setup'
+              : data.configured
+              ? 'API ready — sign in'
+              : 'API reachable';
+          }
+          toast(
+            data.authModes?.setupRequired
+              ? 'Cloud API ready! Create your owner account to begin.'
+              : data.configured
+              ? 'Cloud API is ready & configured!'
+              : 'Server reachable.',
+            'ok'
+          );
         } catch (err) {
           if (badge) {
             badge.className = 'sync-status err';
@@ -3833,26 +3978,22 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
       const ast = $('#autoSyncToggle');
       if (ast) {
         ast.onchange = () => {
-          localStorage.setItem(AUTO_SYNC_KEY, ast.checked ? '1' : '0');
-          toast(ast.checked ? 'Background auto-sync enabled' : 'Auto-sync disabled', 'info');
+          autoSyncEnabledMem = Boolean(ast.checked);
+          toast(ast.checked ? 'Auto-sync enabled for this session' : 'Auto-sync disabled', 'info');
         };
       }
       on('loadAuditBtn', async () => {
         const box = $('#auditLogBox');
         const urlVal = $('#apiUrl')?.value.trim() || '';
         localStorage.setItem(API_URL_KEY, urlVal);
-        const token = $('#apiToken')?.value.trim() || localStorage.getItem(TOKEN_KEY) || '';
-        if (token) localStorage.setItem(TOKEN_KEY, token);
-        if (!token) {
-          toast('Enter your Cloud API access token first.', 'warn');
-          $('#apiToken')?.focus();
+        if (!isCloudAuthenticated()) {
+          toast('Sign in to your account first.', 'warn');
+          openAuthModal(cloudAuthStatus.setupRequired ? 'setup' : 'login');
           return;
         }
         if (box) box.innerHTML = skeletonAuditHtml(4);
         try {
-          const r = await fetchWithTimeout(`${apiBaseUrl()}/api/audit/${company}`, {
-            headers: { Authorization: `Bearer ${token}` }
-          });
+          const r = await apiFetch(`/api/audit/${company}`, {}, 8000);
           if (!r.ok) throw Error((await r.json().catch(() => ({}))).error || `HTTP ${r.status}`);
           const events = await r.json();
           if (!events.length) {
@@ -3863,7 +4004,7 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
             .slice(0, 30)
             .map(
               (ev) => `<div class="audit-row">
-                <div><span class="audit-action">${esc(ev.action)}</span>${ev.recordId ? ` <span class="field-hint">${esc(ev.recordId)}</span>` : ''}</div>
+                <div><span class="audit-action">${esc(ev.action)}</span>${ev.recordId ? ` <span class="field-hint">${esc(ev.recordId)}</span>` : ''}${ev.actorEmail ? ` <span class="field-hint">· ${esc(ev.actorEmail)}</span>` : ''}</div>
                 <span class="field-hint tnum">${esc(relTime(ev.at))}</span>
               </div>`
             )
@@ -3877,8 +4018,6 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
       on('cloudSync', (e) => {
         const urlVal = $('#apiUrl')?.value.trim() || '';
         localStorage.setItem(API_URL_KEY, urlVal);
-        const t = $('#apiToken')?.value.trim() || '';
-        localStorage.setItem(TOKEN_KEY, t);
         cloudSync(e.currentTarget, false);
       });
       const rf = $('#restoreFile');
@@ -3985,82 +4124,454 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
     }
   }
 
+  /**
+   * Single-flight refresh helper prevents parallel 401s from triggering refresh-token reuse revocation.
+   */
+  async function refreshCloudSession() {
+    if (refreshPromise) return refreshPromise;
+    refreshPromise = (async () => {
+      try {
+        const csrf = getCookie('qd_csrf');
+        const headers = csrf ? { 'X-CSRF-Token': csrf } : {};
+        const r = await fetchWithTimeout(
+          `${apiBaseUrl()}/api/auth/refresh`,
+          { method: 'POST', credentials: 'include', headers },
+          8000
+        );
+        if (!r.ok) {
+          cloudUser = null;
+          return false;
+        }
+        const data = await r.json();
+        cloudUser = data.user || null;
+        return Boolean(cloudUser);
+      } catch {
+        return false;
+      } finally {
+        refreshPromise = null;
+      }
+    })();
+    return refreshPromise;
+  }
+
+  /**
+   * Authenticated API fetch wrapper using HttpOnly SameSite=Strict session cookies,
+   * double-submit CSRF token, and single-flight silent refresh on 401.
+   */
+  async function apiFetch(path, options = {}, timeoutMs = 12000, allowRefresh = true) {
+    const method = String(options.method || 'GET').toUpperCase();
+    const headers = { ...(options.headers || {}) };
+    if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') {
+      const csrf = getCookie('qd_csrf');
+      if (csrf && !headers['X-CSRF-Token']) headers['X-CSRF-Token'] = csrf;
+    }
+    const fetchOpts = { ...options, method, headers, credentials: 'include' };
+    let r = await fetchWithTimeout(`${apiBaseUrl()}${path}`, fetchOpts, timeoutMs);
+    if (
+      r.status === 401 &&
+      allowRefresh &&
+      cloudUser &&
+      !path.startsWith('/api/auth/login') &&
+      !path.startsWith('/api/auth/refresh') &&
+      !path.startsWith('/api/auth/setup')
+    ) {
+      const refreshed = await refreshCloudSession();
+      if (refreshed) {
+        const retryHeaders = { ...headers };
+        const freshCsrf = getCookie('qd_csrf');
+        if (freshCsrf && method !== 'GET' && method !== 'HEAD') {
+          retryHeaders['X-CSRF-Token'] = freshCsrf;
+        }
+        r = await fetchWithTimeout(`${apiBaseUrl()}${path}`, { ...fetchOpts, headers: retryHeaders }, timeoutMs);
+      }
+    }
+    return r;
+  }
+
+  async function probeCloudAuth(skipAutoSync = false) {
+    if (!navigator.onLine) return;
+    try {
+      const statusRes = await fetchWithTimeout(`${apiBaseUrl()}/api/auth/status`, { credentials: 'include' }, 5000);
+      if (statusRes.ok) {
+        cloudAuthStatus = { ...(await statusRes.json()), checked: true };
+      }
+    } catch {
+      return;
+    }
+    try {
+      const meRes = await apiFetch('/api/auth/me', {}, 5000, true);
+      if (meRes.ok) {
+        const data = await meRes.json();
+        cloudUser = data.authType === 'api-token' ? null : data.user || null;
+        applyAuthenticatedUserIsolation(cloudUser);
+        if (!skipAutoSync && isCloudAuthenticated()) {
+          await cloudSync(null, true);
+        }
+      } else {
+        cloudUser = null;
+      }
+    } catch {
+      cloudUser = null;
+    }
+    if (page === 'settings') renderPage();
+  }
+
+  function openAuthModal(initialMode = 'login') {
+    let mode = initialMode === 'setup' && cloudAuthStatus.setupRequired ? 'setup' : 'login';
+    const mObj = modal({
+      title: mode === 'setup' ? 'Create Workspace Owner Account' : 'Sign In to QuoteDesk Cloud',
+      cls: 'mini',
+      body: `<div id="authModalBody">
+        <p class="field-hint" style="margin:0 0 14px">${
+          mode === 'setup'
+            ? 'This creates the administrator (owner) account for your QuoteDesk server. Open setup permanently closes immediately afterward.'
+            : 'Sign in with your QuoteDesk account to sync Alliance and Green Gallery securely across devices.'
+        }</p>
+        <div class="form-grid">
+          ${mode === 'setup' ? '<div class="field span-2"><label>Full name</label><input id="authName" placeholder="e.g. Krrish Patel" autocomplete="name"></div>' : ''}
+          <div class="field span-2"><label>Email address <span class="req">*</span></label><input id="authEmail" type="email" placeholder="you@company.com" autocomplete="email"></div>
+          <div class="field span-2"><label>Password <span class="req">*</span></label><input id="authPassword" type="password" placeholder="${mode === 'setup' ? 'Min 10 chars (mix letters & digits/symbols)' : 'Enter password'}" autocomplete="${mode === 'setup' ? 'new-password' : 'current-password'}"></div>
+        </div>
+        <div id="authFormError" class="field-err" style="display:none;margin-top:10px"></div>
+      </div>`,
+      footer: `<button type="button" class="btn" id="cancelAuth">Cancel</button>
+               <button type="button" class="btn btn-primary" id="submitAuth">${btnInner(mode === 'setup' ? 'Create owner' : 'Sign in', 'shield')}</button>`
+    });
+    const m = mObj.el;
+    $('#cancelAuth', m).onclick = mObj.close;
+    const emailEl = $('#authEmail', m);
+    const pwEl = $('#authPassword', m);
+    const errEl = $('#authFormError', m);
+    const showErr = (msg) => {
+      if (!errEl) return;
+      errEl.style.display = 'flex';
+      errEl.innerHTML = `${ic('alert', 'ic-sm')}<span>${esc(msg)}</span>`;
+    };
+    (mode === 'setup' ? $('#authName', m) : emailEl)?.focus();
+
+    const doSubmit = (btn) =>
+      runButtonState(
+        btn,
+        async () => {
+          errEl.style.display = 'none';
+          const email = emailEl.value.trim();
+          const password = pwEl.value;
+          const payload =
+            mode === 'setup'
+              ? { name: $('#authName', m)?.value.trim() || 'Workspace Owner', email, password }
+              : { email, password };
+          const endpoint = mode === 'setup' ? '/api/auth/setup' : '/api/auth/login';
+          const r = await apiFetch(
+            endpoint,
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(payload)
+            },
+            10000,
+            false
+          );
+          const data = await r.json().catch(() => ({}));
+          if (!r.ok) {
+            showErr(data.error || `Request failed (${r.status})`);
+            return false;
+          }
+          cloudUser = data.user || null;
+          cloudAuthStatus.setupRequired = false;
+          cloudAuthStatus.hasUsers = true;
+          applyAuthenticatedUserIsolation(cloudUser);
+          setTimeout(async () => {
+            mObj.close();
+            await cloudSync(null, true);
+            render();
+            toast(mode === 'setup' ? 'Owner account created & signed in!' : `Welcome back, ${cloudUser?.name || 'user'}!`);
+          }, 80);
+          return true;
+        },
+        mode === 'setup' ? 'Created!' : 'Signed in!',
+        400
+      );
+
+    $('#submitAuth', m).onclick = (e) => doSubmit(e.currentTarget);
+    pwEl.onkeydown = (e) => {
+      if (e.key === 'Enter') doSubmit($('#submitAuth', m));
+    };
+  }
+
+  function openChangePasswordModal() {
+    const mObj = modal({
+      title: 'Change Password',
+      cls: 'mini',
+      body: `<div class="form-grid">
+        <div class="field span-2"><label>Current password <span class="req">*</span></label><input id="cpCurrent" type="password" autocomplete="current-password"></div>
+        <div class="field span-2"><label>New password <span class="req">*</span></label><input id="cpNew" type="password" placeholder="Min 10 chars (mix letters & digits/symbols)" autocomplete="new-password"></div>
+        <div class="field span-2"><label>Confirm new password <span class="req">*</span></label><input id="cpConfirm" type="password" autocomplete="new-password"></div>
+      </div>
+      <div id="cpError" class="field-err" style="display:none;margin-top:10px"></div>`,
+      footer: `<button type="button" class="btn" id="cancelCp">Cancel</button>
+               <button type="button" class="btn btn-primary" id="saveCp">${btnInner('Update password', 'check')}</button>`
+    });
+    const m = mObj.el;
+    $('#cancelCp', m).onclick = mObj.close;
+    const errEl = $('#cpError', m);
+    const showErr = (msg) => {
+      errEl.style.display = 'flex';
+      errEl.innerHTML = `${ic('alert', 'ic-sm')}<span>${esc(msg)}</span>`;
+    };
+    $('#saveCp', m).onclick = (e) =>
+      runButtonState(
+        e.currentTarget,
+        async () => {
+          errEl.style.display = 'none';
+          const currentPassword = $('#cpCurrent', m).value;
+          const newPassword = $('#cpNew', m).value;
+          if (newPassword !== $('#cpConfirm', m).value) {
+            showErr('New passwords do not match.');
+            return false;
+          }
+          const r = await apiFetch('/api/auth/change-password', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ currentPassword, newPassword })
+          });
+          const data = await r.json().catch(() => ({}));
+          if (!r.ok) {
+            showErr(data.error || `Failed (${r.status})`);
+            return false;
+          }
+          setTimeout(() => {
+            mObj.close();
+            toast('Password updated & other sessions revoked');
+          }, 80);
+          return true;
+        },
+        'Updated!',
+        400
+      );
+  }
+
+  async function openTeamModal() {
+    const mObj = modal({
+      title: 'Team Accounts & Access (RBAC)',
+      cls: 'mini',
+      body: `<div id="teamListBox">${skeletonAuditHtml(3)}</div>
+        <hr style="border:0;border-top:1px solid var(--border);margin:16px 0">
+        <div class="field-hint" style="margin-bottom:10px"><strong>Add team member</strong></div>
+        <div class="form-grid">
+          <div class="field"><label>Name</label><input id="tmName" placeholder="Full name"></div>
+          <div class="field"><label>Email</label><input id="tmEmail" type="email" placeholder="member@company.com"></div>
+          <div class="field"><label>Temporary password</label><input id="tmPw" type="password" placeholder="Min 10 chars"></div>
+          <div class="field"><label>Role</label>
+            <select id="tmRole">
+              <option value="editor">Editor (create &amp; edit)</option>
+              <option value="viewer">Viewer (read-only)</option>
+              ${cloudUser?.role === 'owner' ? '<option value="admin">Admin (company manager)</option><option value="owner">Super Owner (full control)</option>' : ''}
+            </select>
+          </div>
+          <div class="field span-2">
+            <label>Workspace access</label>
+            <div class="actions" style="gap:14px">
+              ${cloudUser?.role === 'owner' || isCompanyAllowed('alliance') ? `<label style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="tmCoAll" ${isCompanyAllowed('alliance') ? 'checked' : ''}> Alliance</label>` : '<input type="checkbox" id="tmCoAll" style="display:none">'}
+              ${cloudUser?.role === 'owner' || isCompanyAllowed('green-gallery') ? `<label style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="tmCoGg" ${isCompanyAllowed('green-gallery') ? 'checked' : ''}> Green Gallery</label>` : '<input type="checkbox" id="tmCoGg" style="display:none">'}
+            </div>
+          </div>
+        </div>
+        <div id="tmError" class="field-err" style="display:none;margin-top:8px"></div>`,
+      footer: `<button type="button" class="btn" id="closeTeam">Close</button>
+               <button type="button" class="btn btn-primary" id="addTeamBtn">${btnInner('Add member', 'plus')}</button>`
+    });
+    const m = mObj.el;
+    $('#closeTeam', m).onclick = mObj.close;
+
+    const loadTeam = async () => {
+      const box = $('#teamListBox', m);
+      try {
+        const r = await apiFetch('/api/auth/users');
+        if (!r.ok) throw Error((await r.json().catch(() => ({}))).error || `HTTP ${r.status}`);
+        const users = await r.json();
+        box.innerHTML = `<div class="audit-list">${users
+          .map(
+            (u) => `<div class="audit-row" style="gap:8px">
+              <div>
+                <span class="audit-action">${esc(u.name)}</span>
+                <span class="field-hint">${esc(u.email)} · ${esc(u.role)} · ${esc((u.companies || []).join(', '))}${u.active ? '' : ' · disabled'}</span>
+              </div>
+              ${
+                u.id !== cloudUser?.id && !(u.role === 'owner' && cloudUser?.role !== 'owner')
+                  ? `<button type="button" class="btn btn-sm ${u.active ? 'btn-danger' : ''}" data-toggle-user="${esc(u.id)}" data-active="${u.active ? '1' : '0'}">${u.active ? 'Disable' : 'Enable'}</button>`
+                  : `<span class="field-hint">You</span>`
+              }
+            </div>`
+          )
+          .join('')}</div>`;
+        $$('[data-toggle-user]', box).forEach((btn) => {
+          btn.onclick = async () => {
+            const nextActive = btn.dataset.active !== '1';
+            const r2 = await apiFetch(`/api/auth/users/${btn.dataset.toggleUser}`, {
+              method: 'PATCH',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ active: nextActive })
+            });
+            if (!r2.ok) {
+              toast((await r2.json().catch(() => ({}))).error || 'Update failed', 'err');
+              return;
+            }
+            toast(nextActive ? 'User enabled' : 'User disabled & signed out');
+            loadTeam();
+          };
+        });
+      } catch (err) {
+        box.innerHTML = `<div class="field-err">${esc(err.message)}</div>`;
+      }
+    };
+    await loadTeam();
+
+    $('#addTeamBtn', m).onclick = (e) =>
+      runButtonState(
+        e.currentTarget,
+        async () => {
+          const errEl = $('#tmError', m);
+          errEl.style.display = 'none';
+          const companies = [];
+          if ($('#tmCoAll', m).checked) companies.push('alliance');
+          if ($('#tmCoGg', m).checked) companies.push('green-gallery');
+          const r = await apiFetch('/api/auth/users', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              name: $('#tmName', m).value.trim(),
+              email: $('#tmEmail', m).value.trim(),
+              password: $('#tmPw', m).value,
+              role: $('#tmRole', m).value,
+              companies
+            })
+          });
+          const data = await r.json().catch(() => ({}));
+          if (!r.ok) {
+            errEl.style.display = 'flex';
+            errEl.innerHTML = `${ic('alert', 'ic-sm')}<span>${esc(data.error || `Failed (${r.status})`)}</span>`;
+            return false;
+          }
+          $('#tmName', m).value = '';
+          $('#tmEmail', m).value = '';
+          $('#tmPw', m).value = '';
+          toast(`Added ${data.email}`);
+          await loadTeam();
+          return true;
+        },
+        'Added!',
+        350
+      );
+  }
+
   async function cloudSync(btn, silent = false) {
     if (syncInProgress) return;
-    const token = localStorage.getItem(TOKEN_KEY) || '';
-    if (!token) {
+    if (!isCloudAuthenticated()) {
       if (!silent) {
-        toast('Enter your Cloud API access token first.', 'warn');
-        $('#apiToken')?.focus();
+        toast('Sign in to your QuoteDesk account first.', 'warn');
+        openAuthModal(cloudAuthStatus.setupRequired ? 'setup' : 'login');
       }
       return;
     }
     syncInProgress = true;
     const doSync = async () => {
-      const base = apiBaseUrl();
-      const collections = ['quotes', 'clients', 'products', 'settings'];
       const badge = $('#syncBadge');
       if (badge) {
         badge.className = 'sync-status';
         badge.textContent = 'Syncing…';
       }
+      const allowedCos = cloudUser?.companies?.length
+        ? COMPANIES.filter((c) => cloudUser.companies.includes(c))
+        : COMPANIES;
+      let totalConflicts = 0;
+
       try {
-        for (const co of COMPANIES) {
-          for (const kind of collections) {
-            const local =
-              kind === 'quotes'
-                ? db.quotes.filter((x) => x.company === co)
-                : kind === 'clients'
-                ? db.clients.filter((x) => x.company === co)
-                : kind === 'products'
-                ? db.products.filter((x) => x.company === co)
-                : [{ id: 'company-settings', ...db.companies[co] }];
+        const pendingMap = loadPendingDeletes();
+        for (const co of allowedCos) {
+          const canWriteSettings = !cloudUser || ['owner', 'admin'].includes(cloudUser.role);
+          const payload = {
+            changes: {
+              quotes: db.quotes.filter((x) => x.company === co).map((q) => ({ ...q, baseVersion: q._version })),
+              clients: db.clients.filter((x) => x.company === co).map((c) => ({ ...c, baseVersion: c._version })),
+              products: db.products.filter((x) => x.company === co).map((p) => ({ ...p, baseVersion: p._version })),
+              settings: canWriteSettings
+                ? [{ id: 'company-settings', ...db.companies[co], baseVersion: db.companies[co]?._version }]
+                : []
+            },
+            deletes: Array.isArray(pendingMap[co]) ? pendingMap[co] : []
+          };
 
-            for (const item of local) {
-              const r = await fetchWithTimeout(`${base}/api/${co}/${kind}`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-                body: JSON.stringify(item)
-              });
-              if (!r.ok) throw Error((await r.json().catch(() => ({}))).error || `Upload failed (${r.status})`);
-            }
+          const r = await apiFetch(
+            `/api/${co}/sync`,
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(payload)
+            },
+            20000
+          );
+          const result = await r.json().catch(() => ({}));
+          if (!r.ok) {
+            throw Error(result.error || `Sync failed (${r.status})`);
+          }
 
-            const r = await fetchWithTimeout(`${base}/api/${co}/${kind}`, {
-              headers: { Authorization: `Bearer ${token}` }
-            });
-            if (!r.ok) throw Error((await r.json().catch(() => ({}))).error || `Download failed (${r.status})`);
-            const remote = await r.json();
-            for (const item of remote) {
+          // Clear confirmed deletes for this company only after server ACID commit succeeds.
+          if (pendingMap[co]) {
+            delete pendingMap[co];
+            savePendingDeletes(pendingMap);
+          }
+
+          if (Array.isArray(result.conflicts)) {
+            totalConflicts += result.conflicts.length;
+          }
+
+          const remoteRecords = result.records || {};
+          for (const kind of ['quotes', 'clients', 'products', 'settings']) {
+            const list = Array.isArray(remoteRecords[kind]) ? remoteRecords[kind] : [];
+            for (const item of list) {
+              const ver = Number(item.version) || 1;
               if (kind === 'quotes') {
-                const i = db.quotes.findIndex((x) => x.id === item.id && x.company === co);
-                if (i < 0) db.quotes.push({ ...item, company: co });
-                else if (new Date(item.updatedAt || 0) > new Date(db.quotes[i].updated || 0)) {
-                  db.quotes[i] = { ...item, company: co };
+                if (item.deletedAt) {
+                  db.quotes = db.quotes.filter((x) => !(x.id === item.id && x.company === co));
+                  continue;
                 }
+                const i = db.quotes.findIndex((x) => x.id === item.id && x.company === co);
+                const merged = { ...item, company: co, _version: ver };
+                if (i < 0) db.quotes.push(merged);
+                else if (ver >= (Number(db.quotes[i]._version) || 0)) db.quotes[i] = merged;
               } else if (kind === 'clients' || kind === 'products') {
-                const arr = kind === 'clients' ? db.clients : db.products;
-                const i = arr.findIndex((x) => x.id === item.id && x.company === co);
-                if (i < 0) arr.push({ ...item, company: co });
-                else arr[i] = { ...arr[i], ...item, company: co };
-              } else if (item.id === 'company-settings') {
-                const { id: _id, updatedAt: _u, ...rest } = item;
-                db.companies[co] = { ...db.companies[co], ...rest };
+                const keyName = kind;
+                if (item.deletedAt) {
+                  db[keyName] = db[keyName].filter((x) => !(x.id === item.id && x.company === co));
+                  continue;
+                }
+                const i = db[keyName].findIndex((x) => x.id === item.id && x.company === co);
+                const merged = { ...item, company: co, _version: ver };
+                if (i < 0) db[keyName].push(merged);
+                else if (ver >= (Number(db[keyName][i]._version) || 0)) db[keyName][i] = merged;
+              } else if (kind === 'settings' && item.id === 'company-settings' && !item.deletedAt) {
+                const { id: _id, updatedAt: _u, version: _v, company: _c, ...rest } = item;
+                db.companies[co] = { ...db.companies[co], ...rest, _version: ver };
+                ensureCompanyBanks(db.companies[co]);
               }
             }
           }
         }
+
         const nowIso = new Date().toISOString();
-        localStorage.setItem(SYNC_KEY, nowIso);
-        try {
-          localStorage.setItem(KEY, JSON.stringify(db));
-        } catch {
-          // ignore if quota hit during merge
-        }
+        lastSyncMem = nowIso;
         if (badge) {
           badge.className = 'sync-status ok';
-          badge.textContent = 'Synced ' + relTime(nowIso);
+          badge.textContent = cloudUser ? `${cloudUser.email} (${cloudUser.role})` : 'Synced ' + relTime(nowIso);
         }
-        if (!silent) toast('Cloud sync completed');
+        refreshShellDataOnly();
+        if (!silent) {
+          if (totalConflicts > 0) {
+            toast(`Sync complete with ${totalConflicts} conflict(s) preserved from server`, 'warn', 4500);
+          } else {
+            toast('Cloud sync completed');
+          }
+        }
         return true;
       } catch (err) {
         if (badge) {
@@ -4666,15 +5177,6 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
     }
   });
 
-  // Real-time cross-tab synchronization when another tab modifies QuoteDesk data.
-  window.addEventListener('storage', (e) => {
-    if (e.key === KEY && e.newValue) {
-      db = load();
-      refreshShellDataOnly();
-      toast('Updated from another tab', 'info', 2000);
-    }
-  });
-
   // Real-time clock and relative timestamps (every 30s).
   setInterval(() => {
     const clk = $('#liveClock');
@@ -4698,4 +5200,5 @@ function quoteTotals(q){let c=calc(q),rate=Math.min(100,Math.max(0,Number(q.over
   }
 
   render();
+  probeCloudAuth();
 })();

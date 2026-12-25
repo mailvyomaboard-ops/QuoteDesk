@@ -1,0 +1,44 @@
+services:
+  quotedesk:
+    build: .
+    container_name: quotedesk
+    restart: unless-stopped
+    # Bind strictly to loopback so only your HTTPS reverse proxy / VPN gateway can reach it.
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      HOST: 0.0.0.0
+      # Optional: set SUPABASE_DB_URL to run on Supabase Postgres (falls back to /data SQLite if unset).
+      SUPABASE_DB_URL: ${SUPABASE_DB_URL:-}
+      DB_FILE: /data/quotedesk.sqlite
+      # Required: inject a unique 48-byte CSPRNG secret from your host env / secret manager.
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET (min 32 random chars) before starting production}
+      COOKIE_SECURE: always
+      ALLOW_OPEN_SETUP: "false"
+      TRUST_PROXY: ${TRUST_PROXY:-false}
+    volumes:
+      - quotedesk_data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/api/ready').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+volumes:
+  quotedesk_data:
